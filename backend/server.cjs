@@ -1,8 +1,23 @@
 
 const http = require('http');
+const { spawn, execFile } = require('child_process');
+const { buildProject } = require('./qnx-build.cjs');
 const fs = require('fs');
 const path = require('path');
+const { GoogleGenAI } = require('@google/genai');
+const Groq = require('groq-sdk');
 const { inspectProject } = require('./project-inspector.cjs');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+const genAI = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY
+});
+const groq = new Groq({
+  apiKey: process.env.GROQ_API_KEY
+});
+const GEMINI_MODEL =
+  process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const GROQ_MODEL =
+  process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 const QNX_BASE =
   process.env.QNX_BASE || 'C:\\Users\\Uspakie\\qnx800';
 
@@ -163,36 +178,104 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (url.pathname === '/api/environment' && req.method === 'GET') {
-    const qccPath = path.join(
-      QNX_BASE, 'host', 'win64', 'x86_64', 'usr', 'bin', 'qcc.exe'
-    );
+if (url.pathname === '/api/environment' && req.method === 'GET') {
+const wslArgs = [
+  '-d',
+  'Ubuntu-24.04',
+  '--',
+  'bash',
+  '-lc',
+'source /home/uspakie/qnx800/qnxsdp-env.sh; qcc -V 2>&1; if command -v qemu-system-x86_64 >/dev/null 2>&1; then echo "ATORIAN_QEMU_PATH=$(command -v qemu-system-x86_64)"; qemu-system-x86_64 --version | head -n 1; else echo "ATORIAN_QEMU_NOT_FOUND"; fi; ps -C qemu-system-x86_64 -o pid=,comm= || true'
+];
+  execFile(
+    'wsl.exe',
+    wslArgs,
+    {
+      timeout: 15000,
+      windowsHide: true,
+      maxBuffer: 1024 * 1024
+    },
+    (error, stdout, stderr) => {
+      const compilerOutput = `${stdout || ''}\n${stderr || ''}`;
+const qemuDetected = compilerOutput.includes('ATORIAN_QEMU_PATH=');
 
-    const targetPath = path.join(QNX_BASE, 'target', 'qnx');
-    const environmentScript = path.join(QNX_BASE, 'qnxsdp-env.bat');
+const qemuPathMatch = compilerOutput.match(/ATORIAN_QEMU_PATH=(.+)/);
 
-    res.writeHead(200);
-    res.end(JSON.stringify({
-      installation: {
-        detected: fs.existsSync(QNX_BASE),
-        path: QNX_BASE
-      },
-      compiler: {
-        detected: fs.existsSync(qccPath),
-        path: qccPath
-      },
-      target: {
-        detected: fs.existsSync(targetPath),
-        path: targetPath
-      },
-      environmentScript: {
-        detected: fs.existsSync(environmentScript),
-        path: environmentScript
-      },
-      note: 'Checks installation files only. It does not execute the compiler or connect to a QNX target.'
-    }));
-    return;
-  }
+const qemuVersionMatch = compilerOutput.match(/QEMU emulator version ([^\s]+)/);
+
+const qemu = {
+  detected: qemuDetected,
+  path: qemuPathMatch ? qemuPathMatch[1].trim() : null,
+  version: qemuVersionMatch ? qemuVersionMatch[1] : null
+};
+
+const qnxVmMatch = compilerOutput.match(/(?:^|\n)(\d+)\s+qemu-system-x86_64\b/m);
+const qemuRunningMatch = compilerOutput.match(/ATORIAN_QEMU_RUNNING_PID=(\d+)/);
+const qnxRuntime = {
+  running: Boolean(qnxVmMatch),
+  pid: qnxVmMatch ? Number(qnxVmMatch[1]) : null,
+  emulatorRunning: Boolean(qnxVmMatch || qemuRunningMatch),
+  status: qnxVmMatch
+    ? 'QEMU process running with QNX image'
+    : qemuRunningMatch
+      ? 'QEMU running; QNX image not confirmed'
+      : 'QEMU not running'
+};
+const compilerDetected =
+  !error && compilerOutput.includes('gcc_ntox86_64');
+
+const installationDetected =
+  !error &&
+  compilerOutput.includes('QNX_HOST=/home/uspakie/qnx800/host/linux/x86_64') &&
+  compilerOutput.includes('QNX_TARGET=/home/uspakie/qnx800/target/qnx');
+
+      res.writeHead(200, {
+        'Content-Type': 'application/json'
+      });
+
+      res.end(JSON.stringify({
+        success: compilerDetected,
+
+        installation: {
+          detected: compilerDetected,
+          platform: 'Ubuntu 24.04 via WSL2',
+          path: '/home/uspakie/qnx800'
+        },
+
+        compiler: {
+          detected: compilerDetected,
+          name: 'QNX SDP 8.0 qcc',
+          targets: compilerDetected
+            ? [
+                'gcc_ntox86_64',
+                'gcc_ntoaarch64le'
+              ]
+            : []
+        },
+target: {
+  detected: installationDetected &&
+    compilerOutput.includes('QNX_TARGET=/home/uspakie/qnx800/target/qnx'),
+  path: '/home/uspakie/qnx800/target/qnx',
+  note: 'This confirms the QNX target directory is configured. It does not verify a physical QNX device or runtime.'
+},
+
+       environmentScript: {
+  detected: compilerDetected,
+  path: '/home/uspakie/qnx800/qnxsdp-env.sh'
+},
+
+qemu: qemu,
+qnxRuntime: qnxRuntime,
+        output: stdout || '',
+        error: error ? (stderr || error.message) : null,
+
+        note: 'Compiler availability is checked by executing qcc -V through WSL. This does not verify connection to a QNX device.'
+      }));
+    }
+  );
+
+  return;
+}
 
   if (url.pathname === '/api/analyze-log' && req.method === 'POST') {
     let body = '';
@@ -289,6 +372,232 @@ const server = http.createServer((req, res) => {
 
     return;
   }
+if (url.pathname === '/api/build' && req.method === 'POST') {
+  let body = '';
+  let tooLarge = false;
+
+  req.on('data', chunk => {
+    if (tooLarge) return;
+
+    body += chunk.toString();
+
+    if (Buffer.byteLength(body, 'utf8') > 2.5 * 1024 * 1024) {
+      tooLarge = true;
+    }
+  });
+
+  req.on('end', async () => {
+    if (tooLarge) {
+      res.writeHead(413);
+      res.end(JSON.stringify({
+        success: false,
+        error: 'Build upload exceeds the 2.5 MB request limit.'
+      }));
+      return;
+    }
+
+    try {
+      const payload = JSON.parse(body);
+
+      if (payload.approved !== true) {
+        res.writeHead(403);
+        res.end(JSON.stringify({
+          success: false,
+          error: 'Explicit approval is required before building.'
+        }));
+        return;
+      }
+
+      if (!Array.isArray(payload.files) || payload.files.length === 0) {
+        res.writeHead(400);
+        res.end(JSON.stringify({
+          success: false,
+          error: 'Please provide project source files.'
+        }));
+        return;
+      }
+
+      const result = await buildProject(
+        payload.files,
+        payload.target || 'gcc_ntox86_64'
+      );
+
+      res.writeHead(200);
+      res.end(JSON.stringify({
+        success: result.success,
+        exitCode: result.exitCode,
+        target: result.target,
+        compiler: result.compiler,
+        output: result.output,
+        errors: result.errors,
+        artifact: result.artifact ? path.basename(result.artifact) : null,
+        note: result.note
+      }));
+
+    } catch (error) {
+      res.writeHead(400);
+      res.end(JSON.stringify({
+        success: false,
+        error: error.message || 'Build request failed.'
+      }));
+    }
+  });
+
+  return;
+}
+
+if (url.pathname === '/api/assistant/chat' && req.method === 'POST') {
+  let body = '';
+
+  req.on('data', chunk => {
+    body += chunk;
+
+    if (body.length > 20000) {
+      req.destroy();
+    }
+  });
+
+  req.on('end', async () => {
+    try {
+      const data = JSON.parse(body);
+
+      if (
+        typeof data.message !== 'string' ||
+        !data.message.trim() ||
+        data.message.length > 8000
+      ) {
+        res.writeHead(400);
+        return res.end(JSON.stringify({
+          success: false,
+          error: 'Please provide a message of up to 8000 characters.'
+        }));
+      }
+
+      const prompt = `
+You are ATORIAN QNX Developer Assistant.
+
+You help developers understand QNX 8.0, C/C++ development,
+QNX project structures, build errors, and development tools.
+
+Rules:
+- Give technically accurate, practical answers.
+- Never invent QNX APIs, commands, or documentation.
+- Distinguish verified facts from assumptions.
+- If you are unsure, say so.
+- Do not claim to have inspected files or executed commands
+  unless the application actually provided that capability.
+
+User message:
+${data.message.trim()}
+`;
+
+let reply;
+let providerUsed = 'Google Gemini';
+let modelUsed = GEMINI_MODEL;
+
+const isTemporaryError = (error) => {
+  const status = Number(error.status || error.code);
+
+  return (
+    [408, 429, 500, 502, 503, 504].includes(status) ||
+    /fetch failed|timeout|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i.test(
+      error.message || ''
+    )
+  );
+};
+
+try {
+  // 1. Primary: Gemini 3.8 Flash
+  const result = await genAI.models.generateContent({
+    model: GEMINI_MODEL,
+    contents: prompt
+  });
+
+  reply = result.text;
+
+} catch (primaryError) {
+  if (!isTemporaryError(primaryError)) {
+    throw primaryError;
+  }
+
+  console.warn(
+    'ATORIAN: Gemini primary unavailable. Trying Flash-Lite.'
+  );
+
+  try {
+    // 2. First fallback: Gemini Flash-Lite
+    modelUsed = 'gemini-3.5-flash-lite';
+
+    const result = await genAI.models.generateContent({
+      model: modelUsed,
+      contents: prompt
+    });
+
+    reply = result.text;
+
+  } catch (fallbackError) {
+    if (!isTemporaryError(fallbackError)) {
+      throw fallbackError;
+    }
+
+    console.warn(
+      'ATORIAN: Gemini Flash-Lite unavailable. Trying Groq.'
+    );
+
+    // 3. Second fallback: Groq
+    const groqResult = await groq.chat.completions.create({
+      model: GROQ_MODEL,
+      messages: [
+        {
+          role: 'system',
+          content: prompt.slice(0, prompt.lastIndexOf('User message:'))
+        },
+        {
+          role: 'user',
+          content: data.message.trim()
+        }
+      ]
+    });
+
+    providerUsed = 'Groq';
+    modelUsed = groqResult.model || GROQ_MODEL;
+    reply = groqResult.choices[0]?.message?.content;
+  }
+}
+
+if (!reply) {
+  throw new Error('AI provider returned an empty response.');
+}
+
+res.writeHead(200, {
+  'Content-Type': 'application/json'
+});
+
+res.end(JSON.stringify({
+  success: true,
+  provider: providerUsed,
+  model: modelUsed,
+  reply
+}));
+
+
+    } catch (error) {
+      console.error('ATORIAN AI provider error:', error.message);
+
+      res.writeHead(502, {
+        'Content-Type': 'application/json'
+      });
+
+      res.end(JSON.stringify({
+        success: false,
+        error: 'ATORIAN could not complete the request. Please try again.',
+        details: error.status || 'Provider error'
+      }));
+    }
+  });
+
+  return;
+}
 
   res.writeHead(404);
   res.end(JSON.stringify({ error: 'Route not found' }));

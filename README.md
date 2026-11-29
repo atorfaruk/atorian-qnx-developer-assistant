@@ -1,85 +1,286 @@
 # ATORIAN QNX Developer Assistant
 
-A React + Vite frontend prototype for the QNX Global Hackathon 2026.
+**An AI-powered host-based development assistant for QNX 8.0 developers.**
 
-## Current status
+ATORIAN QNX Developer Assistant is a developer tooling project built for the QNX Global Hackathon 2026. It combines an AI development assistant, build-log analysis, project inspection, QNX compilation, and development-environment detection in one interface.
 
-This ZIP contains the **frontend prototype only**. It is not yet connected to Gemini, QNX SDP 8.0, QEMU, a backend, or official live documentation.
+The application runs on Windows and connects to QNX SDP 8.0 installed in Ubuntu 24.04 through WSL2.
 
-The interface includes:
-- Overview dashboard
-- AI Assistant screen (local message composer; no AI response service)
-- Build Error Analyzer (reads a local text log; displayed diagnosis is explicitly illustrative)
-- Project Inspector (local folder selection and file listing; no semantic code analysis)
-- Build & Test (command review preview only; no commands are executed)
-- Documentation screen (sample topic index; no live official document retrieval)
-- Settings screen
+## Project status
 
-No credentials or API keys are required to run the frontend.
+The project has an operational React frontend and Node.js backend, with verified QNX compiler integration.
+
+### Core capabilities
+
+**1. QNX AI Assistant**
+- AI-powered assistance for QNX development questions.
+- Google Gemini as the primary AI provider.
+- Groq as a fallback provider.
+- Configurable model selection through backend environment variables.
+
+**2. Build Error Analyzer**
+- Accepts build or compiler logs for analysis.
+- Provides diagnostic information and suggested troubleshooting steps.
+- Uses the backend log-analysis endpoint.
+
+**3. Project Inspector**
+- Accepts project source files for inspection.
+- Identifies functions, QNX-related headers and API references.
+- Examines build-related information such as Makefile compiler commands.
+- Provides structured findings and project summaries.
+
+Note: Inspection uses lightweight text-based analysis and heuristics. It is not a complete C/C++ compiler or syntax parser.
+
+**4. Build & Test Assistant**
+- Builds approved C projects using the actual QNX SDP 8.0 compiler (`qcc`).
+- Supports the `gcc_ntox86_64` and `gcc_ntoaarch64le` compiler targets.
+- Uses Ubuntu 24.04 through WSL2.
+- Requires explicit user approval before starting a build.
+- Displays compiler output and build errors.
+
+The current implementation compiles C source files. It does not automatically execute the generated application on a physical QNX device or verify its runtime behaviour.
+
+**5. Documentation Intelligence**
+- Provides a documentation-focused interface for QNX development knowledge.
+- Live retrieval of official QNX documentation with source references is not yet implemented.
+
+## Technology stack
+
+| Component | Technology |
+|---|---|
+| Frontend | React 18 |
+| Frontend tooling | Vite 6 |
+| Backend | Node.js |
+| Backend API | Node.js HTTP server |
+| Primary AI | Google Gemini |
+| AI fallback | Groq |
+| QNX compiler | QNX SDP 8.0 `qcc` |
+| Build environment | Ubuntu 24.04 on WSL2 |
+| Virtualization | QEMU |
+| Language | JavaScript, C |
+
+## Architecture
+
+The application uses a React frontend connected to a Node.js backend.
+
+The backend handles AI requests, log analysis, project inspection, environment detection, and approved QNX compilation.
+
+QNX compilation is performed through WSL2, using the installed QNX SDP 8.0 toolchain.
 
 ## Requirements
 
-- Node.js 20 LTS or later recommended
+- Windows 11
+- Node.js 20 or later
 - npm
-- VS Code (recommended)
+- Visual Studio Code (recommended)
+- Ubuntu 24.04 through WSL2
+- QNX SDP 8.0 installation and applicable licence
+- Gemini API key
+- Groq API key for fallback AI functionality
 
-## Run on Windows 11
+QEMU is required for the virtual-machine workflow, but not for ordinary compilation.
 
-1. Extract the ZIP.
-2. Open the extracted `atorian-qnx-developer-assistant` folder in VS Code.
-3. Open Terminal > New Terminal.
-4. Run:
+## Installation and setup
 
-   ```powershell
-   npm install
-   npm run dev
-   ```
+### 1. Clone the repository
 
-5. Open the local URL printed by Vite, usually `http://localhost:5173`.
+```powershell
+git clone https://github.com/atorfaruk/atorian-qnx-developer-assistant.git
+cd atorian-qnx-developer-assistant
+```
 
-To create a production frontend build:
+### 2. Install frontend dependencies
+
+```powershell
+npm install
+```
+
+### 3. Configure environment variables
+
+Create a file named `.env` inside the `backend` directory.
+
+Add:
+
+```env
+GEMINI_API_KEY=your_gemini_api_key
+GROQ_API_KEY=your_groq_api_key
+
+GEMINI_MODEL=gemini-3.5-flash-lite
+GROQ_MODEL=openai/gpt-oss-120b
+```
+
+Replace the placeholder values with your own API keys.
+
+Never commit API keys or expose them in frontend source code.
+
+### 4. Configure QNX SDP 8.0 in WSL2
+
+The current build configuration expects:
+
+- WSL distribution: `Ubuntu-24.04`
+- QNX environment script: `/home/uspakie/qnx800/qnxsdp-env.sh`
+
+The QNX environment script must be sourced before using the compiler.
+
+Example inside Ubuntu:
+
+```bash
+source /home/uspakie/qnx800/qnxsdp-env.sh
+```
+
+Verify the compiler:
+
+```bash
+qcc -V
+```
+
+The configured compiler targets include:
+
+```text
+gcc_ntox86_64
+gcc_ntoaarch64le
+```
+
+If your QNX installation is in a different location, update the corresponding configuration in `backend/qnx-build.cjs`.
+
+### 5. Start the backend
+
+Open a terminal at the project root and run:
+
+```powershell
+node .\backend\server.cjs
+```
+
+The backend listens at:
+
+```text
+http://127.0.0.1:3001
+```
+
+### 6. Start the frontend
+
+Open a second terminal at the project root:
+
+```powershell
+npm run dev
+```
+
+Open the Vite address:
+
+```text
+http://localhost:5173
+```
+
+Keep both the backend and frontend terminals running while using the application.
+
+## API endpoints
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/health` | GET | Checks backend availability |
+| `/api/environment` | GET | Detects the QNX development environment and QEMU status |
+| `/api/analyze-log` | POST | Analyzes build and compiler logs |
+| `/api/project/inspect` | POST | Inspects uploaded project files |
+| `/api/build` | POST | Builds approved C projects using QNX `qcc` |
+| `/api/assistant/chat` | POST | Sends development questions to the AI assistant |
+
+## Build security and limits
+
+The build module includes validation and resource limits:
+
+- Maximum 80 project files.
+- Maximum 256 KB per file.
+- Maximum 2 MB total project content.
+- Maximum compiler output of 1 MB.
+- Build timeout of 60 seconds.
+- Supported compiler targets are explicitly restricted.
+- Unsafe project paths are rejected.
+- Explicit approval is required before compilation.
+
+Only `.c` source files are currently selected for compilation. Supported header files can accompany the source files.
+
+Compilation results do not establish that an application runs correctly on a QNX target.
+
+## Testing
+
+Run the backend test suite:
+
+```powershell
+node --test .\backend\tests\*.test.cjs
+```
+
+Create a production frontend build:
 
 ```powershell
 npm run build
 ```
 
-The output is written to `dist/`.
+The production output is generated in:
+
+```text
+dist/
+```
+
+The backend tests have passed 18 tests, and the production frontend build has completed successfully in the development environment.
 
 ## Project structure
 
 ```text
 atorian-qnx-developer-assistant/
+│
+├── backend/
+│   ├── tests/
+│   ├── project-inspector.cjs
+│   ├── qnx-build.cjs
+│   └── server.cjs
+│
+├── src/
+│   ├── App.jsx
+│   ├── main.jsx
+│   └── styles.css
+│
 ├── index.html
 ├── package.json
+├── package-lock.json
 ├── vite.config.js
-└── src/
-    ├── App.jsx
-    ├── main.jsx
-    └── styles.css
+├── .gitignore
+├── LICENSE
+└── README.md
 ```
 
-## Next engineering milestones
+## Current limitations
 
-1. Confirm QNX Everywhere account and licence status.
-2. Install QNX Software Center and QNX SDP 8.0.
-3. Follow the official QNX SDP 8.0 Quick Start and build/run a real sample on QEMU or another supported target.
-4. Create a Python/FastAPI backend.
-5. Add official QNX documentation retrieval with source references.
-6. Add an AI provider through a backend-only API key (never expose API keys in React/browser code).
-7. Connect actual QNX build output to the Build Error Analyzer.
-8. Add controlled project inspection and explicit human approval for any command execution.
-9. Test and document every claimed feature before hackathon submission.
+Transparency about the current implementation is important:
 
-## Safety and honesty
+- Documentation Intelligence does not yet provide live official QNX documentation retrieval.
+- Project inspection uses text-based analysis rather than a full C/C++ parser.
+- The build module currently compiles C source files, not C++ projects.
+- Successful compilation does not guarantee successful runtime execution.
+- QEMU detection identifies the emulator process and its availability; it is not an independent guest operating-system health check.
+- No physical QNX target device is connected.
+- Runtime execution and testing of the generated application on a physical QNX device have not been verified.
 
-- The UI does not execute shell commands.
-- The UI does not claim QNX is installed or connected.
-- The sample diagnosis is illustrative, not an AI-generated diagnosis.
-- The documentation entries are placeholders, not verified live QNX documentation.
-- Do not put API keys in frontend source code.
-- Use QNX only under the applicable QNX Everywhere licence terms.
+## Security
 
-## Branding
+- API credentials belong in the backend `.env` file.
+- Environment files are excluded through `.gitignore`.
+- Build operations require explicit user approval.
+- Uploaded project paths and file sizes are validated.
+- The build process has execution-time and output limits.
+- QNX software must be used according to the applicable licensing terms.
 
-Project: **ATORIAN QNX DEVELOPER ASSISTANT**
-Proposed category: **Developer Tooling & Host Tools**
+## Hackathon information
+
+**Event:** QNX Global Hackathon 2026
+**Project:** ATORIAN QNX Developer Assistant
+**Category:** Developer Tooling & Host Tools
+
+**Objective:** Make QNX development more accessible by combining AI assistance, build diagnostics, project inspection, and a real QNX compilation workflow in one developer tool.
+
+**Repository:** https://github.com/atorfaruk/atorian-qnx-developer-assistant
+
+---
+
+Built for developers working with QNX 8.0.
+
+**ATORIAN QNX Developer Assistant**

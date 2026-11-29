@@ -8,3 +8,11 @@ backend/.env.*
 !backend/.env.example
 *.log
 .DS_Store
+
+# Local backup files
+backend/*.bak
+backend/*.backup.cjs
+backend/*.before-functions.cjs
+
+# Empty temporary file
+src/qnx-test

@@ -23,9 +23,121 @@ const QNX_HEADERS = new Set([
   'sys/resmgr.h',
   'sys/netmgr.h'
 ]);
-
 const QNX_API_PATTERN =
-  /\b(iofunc_[A-Za-z0-9_]*|resmgr_[A-Za-z0-9_]*|dispatch_[A-Za-z0-9_]*|ChannelCreate|ChannelDestroy|ConnectAttach|ConnectDetach|MsgSend|MsgReceive|MsgReply)\b/g;
+  /\b(iofunc_[A-Za-z0-9_]*|resmgr_[A-Za-z0-9_]*|dispatch_[A-Za-z0-9_]*|ChannelCreate|ChannelDestroy|ConnectAttach|ConnectDetach|MsgSend|MsgReceive|MsgReply)\b(?=\s*\()/g;
+
+function maskCommentsAndStrings(content) {
+  return content.replace(
+    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
+    match => match.replace(/[^\r\n]/g, ' ')
+  );
+}
+  function detectFunctions(content, filePath) {
+  const functions = [];
+  const lines = content.split(/\r?\n/);
+
+  const functionPattern =
+    /^\s*((?:(?:static|inline|extern|const|unsigned|signed|long|short|void|int|char|float|double|struct\s+\w+|enum\s+\w+|[A-Za-z_]\w*)\s+)+[*&\s]*)([A-Za-z_]\w*)\s*\(([\s\S]*?)\)\s*([;{])/;
+
+  for (let index = 0; index < lines.length; index++) {
+    const firstLine = lines[index];
+
+    // Ignore comments and preprocessor directives.
+    if (
+      /^\s*(\/\/|\/\*|\*|#)/.test(firstLine)
+    ) {
+      continue;
+    }
+
+    let candidate = firstLine.trim();
+    let endIndex = index;
+
+    // Collect continuation lines, up to 12 lines.
+    while (
+      !/[;{}]\s*$/.test(candidate) &&
+      endIndex + 1 < lines.length &&
+      endIndex - index < 11
+    ) {
+      endIndex++;
+      candidate += ' ' + lines[endIndex].trim();
+    }
+const match = candidate.match(functionPattern);
+
+if (!match) continue;
+
+// Ignore return statements mistakenly matched as function declarations.
+if (/^\s*return\b/.test(candidate)) {
+  continue;
+}
+
+    const name = match[2];
+
+    if (
+      ['if', 'for', 'while', 'switch', 'catch', 'sizeof']
+        .includes(name)
+    ) {
+      continue;
+    }
+
+    functions.push({
+      name,
+      returnType: match[1].trim(),
+      parameters: match[3].trim() || 'void',
+      file: filePath,
+      line: index + 1,
+      classification: match[4] === '{'
+        ? 'definition'
+        : 'declaration'
+    });
+
+    index = endIndex;
+  }
+
+  return functions;
+}
+
+function groupFunctionRecords(records) {
+  const groups = new Map();
+
+  for (const record of records) {
+    const normalizedParameters = record.parameters
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const key = [
+      record.name,
+      record.returnType.replace(/\s+/g, ' ').trim(),
+      normalizedParameters
+    ].join('|');
+
+    if (!groups.has(key)) {
+      groups.set(key, {
+        name: record.name,
+        returnType: record.returnType,
+        parameters: record.parameters,
+        declarations: [],
+        definitions: []
+      });
+    }
+
+    const group = groups.get(key);
+
+    if (record.classification === 'definition') {
+      group.definitions.push({
+        file: record.file,
+        line: record.line
+      });
+    } else {
+      group.declarations.push({
+        file: record.file,
+        line: record.line
+      });
+    }
+  }
+
+  return [...groups.values()];
+}
+
 
 function isSupportedFile(filePath) {
   const name = path.posix.basename(filePath).toLowerCase();
@@ -55,7 +167,7 @@ function inspectProject(inputFiles) {
   const buildTools = new Set();
   const buildTargets = new Set();
   const buildSourceReferences = new Set();
-
+const detectedFunctions = [];
   let sourceCount = 0;
   let headerCount = 0;
   let buildConfigCount = 0;
@@ -115,13 +227,42 @@ function inspectProject(inputFiles) {
     const name = path.posix.basename(normalizedPath).toLowerCase();
     const extension = path.posix.extname(name);
     const lines = file.content.split(/\r?\n/);
-
+const apiScanLines = maskCommentsAndStrings(file.content).split(/\r?\n/);
     inspectedFiles.push({
       path: normalizedPath,
       size,
       lines: lines.length
     });
+const fileFunctions = [];
 
+if (['.c', '.h', '.cc', '.cpp', '.hpp', '.cxx', '.hxx'].includes(extension)) {
+  fileFunctions.push(
+    ...detectFunctions(file.content, normalizedPath)
+  );
+
+  detectedFunctions.push(...fileFunctions);
+}
+
+if (
+  ['.c', '.cc', '.cpp', '.cxx'].includes(extension)
+) {
+  const mainFunction = fileFunctions.find(
+    fn =>
+      fn.name === 'main' &&
+      fn.classification === 'definition'
+  );
+
+  if (mainFunction) {
+    mainCount++;
+
+    findings.push({
+      severity: 'info',
+      file: normalizedPath,
+      line: mainFunction.line,
+      message: 'Possible main() entry point found.'
+    });
+  }
+}
     if (['.c', '.cc', '.cpp', '.cxx'].includes(extension)) {
       sourceCount++;
       languages.add('C/C++');
@@ -141,8 +282,6 @@ function inspectProject(inputFiles) {
       buildConfigCount++;
       languages.add('Build configuration');
     }
-
-    let fileHasMain = false;
 
     lines.forEach((line, index) => {
       const lineNumber = index + 1;
@@ -166,25 +305,8 @@ function inspectProject(inputFiles) {
         }
       }
 
-      // Possible C/C++ program entry point
-      if (
-        ['.c', '.cc', '.cpp', '.cxx'].includes(extension) &&
-        !fileHasMain &&
-        /\b(?:int|void)\s+main\s*\(/.test(line)
-      ) {
-        fileHasMain = true;
-        mainCount++;
-
-        findings.push({
-          severity: 'info',
-          file: normalizedPath,
-          line: lineNumber,
-          message: 'Possible main() entry point found.'
-        });
-      }
-
       // QNX API reference detection
-      const apiMatches = line.match(QNX_API_PATTERN);
+      const apiMatches = apiScanLines[index].match(QNX_API_PATTERN);
 
       if (apiMatches) {
         for (const api of apiMatches) {
@@ -278,6 +400,19 @@ function inspectProject(inputFiles) {
     });
   }
 
+    const groupedFunctions = groupFunctionRecords(detectedFunctions);
+      for (const fn of groupedFunctions) {
+    if (fn.declarations.length > 0 && fn.definitions.length === 0) {
+      for (const declaration of fn.declarations) {
+        findings.push({
+          severity: 'warning',
+          file: declaration.file,
+          line: declaration.line,
+          message: `Function "${fn.name}" is declared, but no matching definition was found in the inspected files.`
+        });
+      }
+    }
+  }
   return {
     success: true,
     engine: 'ATORIAN Project Inspector',
@@ -289,6 +424,7 @@ function inspectProject(inputFiles) {
       headerFiles: headerCount,
       buildConfigurationFiles: buildConfigCount,
       possibleMainEntryPoints: mainCount,
+      detectedFunctions: detectedFunctions.length,
       uniqueIncludes: allIncludes.size,
       totalBytes: totalSize
     },
@@ -296,7 +432,8 @@ function inspectProject(inputFiles) {
     languages: [...languages],
 
     includes: [...allIncludes].sort(),
-
+functions: detectedFunctions,
+groupedFunctions: groupedFunctions,
     buildAnalysis: {
       detectedCompilerCommands: [...buildTools].sort(),
       detectedTargets: [...buildTargets].sort(),
@@ -315,7 +452,7 @@ function inspectProject(inputFiles) {
 
     limitations: [
       'This is a lightweight text-based inspection, not a full C/C++ compiler or parser.',
-      'Entry points, compiler commands, build targets and API references are detected using heuristic text matching.',
+     'Entry points, functions, compiler commands, build targets and API references are detected using heuristic text matching and may produce false positives or miss complex code patterns.',
       'Build source references are extracted from configuration text and are not verified against actual build dependencies.',
       'No code was executed, compiled or modified.',
       'Detected QNX headers, APIs or compiler commands do not prove that the project builds or runs on QNX.'
@@ -323,4 +460,8 @@ function inspectProject(inputFiles) {
   };
 }
 
-module.exports = { inspectProject };
+module.exports = {
+  inspectProject,
+  detectFunctions,
+  groupFunctionRecords
+};

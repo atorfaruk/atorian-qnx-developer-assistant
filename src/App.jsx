@@ -101,14 +101,19 @@ function Sidebar({ page, setPage, collapsed, setCollapsed, mobileOpen, setMobile
   </>
 }
 
-function Topbar({ title, subtitle, setMobileOpen, page }) {
+function Topbar({ title, subtitle, setMobileOpen, page, qnxEnvironment }) {
   return <header className="topbar">
     <div className="topbar-left">
       <button className="icon-btn mobile-menu" onClick={() => setMobileOpen(true)}><Menu size={19}/></button>
       <div><div className="breadcrumb">ATORIAN <ChevronRight size={13}/> <span>{title}</span></div><div className="top-subtitle">{subtitle}</div></div>
     </div>
     <div className="topbar-right">
-      <div className="environment-chip"><span className="status-dot amber"></span> QNX not connected</div>
+      <div className="environment-chip">
+  <span className={`status-dot ${qnxEnvironment?.compiler?.detected ? 'green' : 'amber'}`}></span>
+  {qnxEnvironment?.compiler?.detected
+    ? 'QNX compiler ready'
+    : 'QNX compiler unavailable'}
+</div>
       <button className="icon-btn" title="Search" onClick={() => window.dispatchEvent(new Event('atorian-search'))}><Search size={18}/></button>
       <div className="top-avatar">U</div>
     </div>
@@ -131,16 +136,36 @@ function StatCard({ label, value, note, icon: Icon, tone='blue' }) {
 
 function StatusTag({ children, tone='neutral' }) { return <span className={`tag ${tone}`}><i/> {children}</span> }
 
-function Overview({ setPage }) {
+function Overview({ setPage, qnxEnvironment }) {
   const [showNotice, setShowNotice] = useState(true)
   return <div className="page-content">
     <PageHeading eyebrow="WORKSPACE OVERVIEW" title="Good to see you." desc="Your QNX development workspace at a glance." action="plus" actionLabel="New analysis" onAction={() => setPage('analyzer')}/>
-    {showNotice && <div className="notice-banner"><div className="notice-icon"><Info size={18}/></div><div><strong>Prototype environment</strong><p>This interface is ready for development. QNX tools and AI services have not been connected yet.</p></div><button className="icon-btn" onClick={() => setShowNotice(false)}><X size={16}/></button></div>}
+    {showNotice && <div className="notice-banner"><div className="notice-icon"><Info size={18}/></div><div><strong>Prototype environment</strong>
+<p>
+  {qnxEnvironment?.compiler?.detected
+    ? 'QNX SDP 8.0 compiler detected through Ubuntu 24.04 on WSL2. AI services remain separate.'
+    : 'QNX compiler detection is pending. AI services remain separate.'}
+</p>
+    </div><button className="icon-btn" onClick={() => setShowNotice(false)}><X size={16}/></button></div>}
     <div className="stats-grid">
       <StatCard label="Projects inspected" value="—" note="Connect a project to begin" icon={FolderOpen}/>
       <StatCard label="Builds analyzed" value="—" note="No build logs yet" icon={Activity} tone="violet"/>
       <StatCard label="Issues identified" value="—" note="Awaiting diagnostic data" icon={AlertTriangle} tone="amber"/>
-      <StatCard label="QNX environment" value="Not set up" note="SDP 8.0 connection pending" icon={Cpu} tone="green"/>
+     <StatCard
+  label="QNX environment"
+  value={
+    qnxEnvironment?.compiler?.detected
+      ? 'Compiler ready'
+      : 'Not detected'
+  }
+  note={
+    qnxEnvironment?.compiler?.detected
+      ? 'QNX SDP 8.0 · WSL2'
+      : 'QNX compiler unavailable'
+  }
+  icon={Cpu}
+  tone="green"
+/>
     </div>
     <div className="overview-grid">
       <section className="panel welcome-panel">
@@ -425,30 +450,29 @@ const [projectFiles, setProjectFiles] = useState([])
 const [projectResult, setProjectResult] = useState(null)
 const [projectError, setProjectError] = useState('')
 const [projectScanning, setProjectScanning] = useState(false)
+const scanEnvironment = async () => {
+  setScanning(true)
+  setScanError('')
+  setEnvironment(null)
 
-  const scanEnvironment = async () => {
-    setScanning(true)
-    setScanError('')
-    setEnvironment(null)
+  try {
+    const response = await fetch('http://127.0.0.1:3001/api/environment')
+    const data = await response.json()
 
-    try {
-      const response = await fetch('http://127.0.0.1:3001/api/environment')
-      const data = await response.json()
-
-      if (!response.ok || data.error) {
-        throw new Error(data.error || 'Environment inspection failed')
-      }
-
-      setEnvironment(data)
-      addToast('QNX environment inspection completed.')
-    } catch (error) {
-      setScanError(error.message || 'Could not reach the local backend.')
-      addToast('QNX environment inspection failed.')
-    } finally {
-      setScanning(false)
+    if (!response.ok || data.error) {
+      throw new Error(data.error || 'Environment inspection failed')
     }
-  }
 
+    setEnvironment(data)
+
+    addToast('QNX environment inspection completed.')
+  } catch (error) {
+    setScanError(error.message || 'Could not reach the local backend.')
+    addToast('QNX environment inspection failed.')
+  } finally {
+    setScanning(false)
+  }
+}
   const runProjectInspection = async () => {
     if (!projectFiles.length) {
       setProjectError('Select a project folder first.');
@@ -494,7 +518,7 @@ const [projectScanning, setProjectScanning] = useState(false)
 
   const environmentItems = environment ? [
     { label: 'QNX SDP installation', item: environment.installation },
-    { label: 'QNX compiler (qcc.exe)', item: environment.compiler },
+  { label: 'QNX compiler (qcc)', item: environment.compiler },
     { label: 'QNX target directory', item: environment.target },
     { label: 'Environment script', item: environment.environmentScript }
   ] : []
@@ -663,6 +687,52 @@ const supportedFiles = selectedFiles.filter(file => {
             <StatCard label="Headers" value={projectResult.summary.headerFiles} note="Header files" icon={FileCode2} />
             <StatCard label="Entry points" value={projectResult.summary.possibleMainEntryPoints} note="Possible main() functions" icon={Activity} />
           </div>
+
+          <h3 style={{ marginTop: 20 }}>Function Analysis</h3>
+
+          <p>
+            {projectResult.summary.detectedFunctions} functions detected
+            across the inspected source and header files.
+          </p>
+
+{projectResult.groupedFunctions?.length > 0 ? (
+  projectResult.groupedFunctions.map((fn, index) => (
+    <div className="result-block" key={`${fn.name}-${index}`}>
+      <strong>{fn.name}()</strong>
+
+      <p>
+        <strong>Return type:</strong> {fn.returnType}
+      </p>
+
+      <p>
+        <strong>Parameters:</strong> {fn.parameters}
+      </p>
+
+      <div>
+        <strong>Declarations ({fn.declarations.length})</strong>
+        {fn.declarations.map((item, i) => (
+          <p key={`declaration-${i}`}>
+            <StatusTag tone="info">Declaration</StatusTag>
+            {item.file} · Line {item.line}
+          </p>
+        ))}
+      </div>
+
+      <div>
+        <strong>Definitions ({fn.definitions.length})</strong>
+        {fn.definitions.map((item, i) => (
+          <p key={`definition-${i}`}>
+            <StatusTag tone="success">Definition</StatusTag>
+            {item.file} · Line {item.line}
+          </p>
+        ))}
+      </div>
+    </div>
+  ))
+) : (
+  <p>No functions were detected in the inspected files.</p>
+)}
+
 
           <h3 style={{ marginTop: 20 }}>Detected includes</h3>
           {projectResult.includes.length ? (
@@ -898,31 +968,360 @@ const supportedFiles = selectedFiles.filter(file => {
 }
 
 function Build({ addToast }) {
-  const [target, setTarget] = useState('QEMU virtual target')
-  const [command, setCommand] = useState('make')
-  const [approved, setApproved] = useState(false)
-  const [showOutput, setShowOutput] = useState(false)
-  return <div className="page-content">
-    <PageHeading eyebrow="DEVELOPMENT WORKFLOW" title="Build & Test" desc="Prepare and review QNX build and test operations."/>
-    <div className="build-grid">
-      <section className="panel build-config">
-        <div className="panel-title"><div><h3>Build configuration</h3><p>Configure a development operation.</p></div><Wrench size={18} className="muted"/></div>
-        <label className="field-label">TARGET ENVIRONMENT</label><select className="field-select" value={target} onChange={e=>setTarget(e.target.value)}><option>QEMU virtual target</option><option>Raspberry Pi 5</option><option>Other supported target</option></select>
-        <label className="field-label">BUILD COMMAND</label><input className="field-input mono" value={command} onChange={e=>setCommand(e.target.value)}/>
-        <div className="command-preview"><span>COMMAND PREVIEW</span><code>{command || 'Enter a command'}</code></div>
-        <div className="approval-box"><ShieldCheck size={17}/><div><b>Developer approval required</b><p>Commands will only run after explicit review and approval in the connected application.</p></div></div>
-        <button className="btn btn-primary full" onClick={()=>{setApproved(true);addToast('Review state prepared. No command was executed.')}}><Check size={15}/> Review build operation</button>
-      </section>
-      <section className="panel terminal-panel">
-        <div className="terminal-head"><div><span className="terminal-dot red"/><span className="terminal-dot yellow"/><span className="terminal-dot green"/></div><span>ATORIAN TERMINAL</span><span className="terminal-id">SESSION — LOCAL PREVIEW</span></div>
-        <div className="terminal-body">
-          {!approved && !showOutput ? <div className="terminal-empty"><Terminal size={24}/><p>Build output will appear here.</p><small>No QNX toolchain connected.</small></div> : <div className="terminal-message"><span className="term-prompt">$</span> {command}<br/><br/><span className="term-muted">[Prototype] Command review prepared for {target}.</span><br/><span className="term-muted">No process was started. Connect QNX SDP 8.0 to execute builds.</span></div>}
+  const [target, setTarget] = useState('gcc_ntox86_64')
+  const [files, setFiles] = useState([])
+  const [projectName, setProjectName] = useState('')
+  const [uploadError, setUploadError] = useState('')
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [building, setBuilding] = useState(false)
+  const [result, setResult] = useState(null)
+
+  const handleFolderUpload = async (event) => {
+    const selected = Array.from(event.target.files || [])
+    setUploadError('')
+    setReviewOpen(false)
+    setResult(null)
+    setFiles([])
+    setProjectName('')
+
+    if (!selected.length) return
+
+    if (selected.length > 80) {
+      setUploadError('Maximum 80 files allowed.')
+      return
+    }
+
+    let totalSize = 0
+    const projectFiles = []
+
+    try {
+      for (const file of selected) {
+        const relativePath = file.webkitRelativePath || file.name
+        const parts = relativePath.split('/')
+
+        // Remove the selected root folder name.
+        const filePath = parts.length > 1
+          ? parts.slice(1).join('/')
+          : file.name
+
+        const extension = file.name.split('.').pop().toLowerCase()
+
+        if (!['c', 'h'].includes(extension)) continue
+
+        if (file.size > 256 * 1024) {
+          throw new Error(`${file.name} exceeds the 256 KB file limit.`)
+        }
+
+        totalSize += file.size
+
+        if (totalSize > 2 * 1024 * 1024) {
+          throw new Error('Project exceeds the 2 MB upload limit.')
+        }
+
+        projectFiles.push({
+          path: filePath,
+          content: await file.text()
+        })
+      }
+
+      if (!projectFiles.some(file => file.path.toLowerCase().endsWith('.c'))) {
+        throw new Error('The selected folder must contain at least one C source file.')
+      }
+
+      if (!projectFiles.length) {
+        throw new Error('No supported C source or header files were found.')
+      }
+
+      setFiles(projectFiles)
+      setProjectName(selected[0].webkitRelativePath?.split('/')[0] || 'Selected project')
+      addToast(`${projectFiles.length} source files loaded.`)
+    } catch (error) {
+      setFiles([])
+      setUploadError(error.message)
+    }
+
+    event.target.value = ''
+  }
+
+  const runBuild = async () => {
+    if (!files.length || building) return
+
+    setBuilding(true)
+    setResult(null)
+
+    try {
+      const response = await fetch('http://127.0.0.1:3001/api/build', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          files,
+          target,
+          approved: true
+        })
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Build request failed.')
+      }
+
+      setResult(data)
+      setReviewOpen(false)
+
+      addToast(
+        data.success
+          ? 'QNX compilation and linking completed successfully.'
+          : 'Build completed with compiler errors.'
+      )
+    } catch (error) {
+      setResult({
+        success: false,
+        error: error.message
+      })
+      addToast('Build request failed.')
+    } finally {
+      setBuilding(false)
+    }
+  }
+
+  return (
+    <div className="page-content">
+      <PageHeading
+        eyebrow="DEVELOPMENT WORKFLOW"
+        title="Build & Test"
+        desc="Compile C projects using the connected QNX SDP 8.0 toolchain."
+      />
+
+      <div className="build-grid">
+        <section className="panel build-config">
+          <div className="panel-title">
+            <div>
+              <h3>Build configuration</h3>
+              <p>Select a project and compiler target.</p>
+            </div>
+            <Wrench size={18} className="muted" />
+          </div>
+
+          <label className="field-label">PROJECT SOURCE FOLDER</label>
+
+          <label className="btn btn-secondary full" style={{ cursor: 'pointer', justifyContent: 'center' }}>
+            <Upload size={16} />
+            Select project folder
+            <input
+              type="file"
+              multiple
+              webkitdirectory=""
+              accept=".c,.h"
+              onChange={handleFolderUpload}
+              style={{ display: 'none' }}
+            />
+          </label>
+
+          {projectName && (
+            <div className="command-preview">
+              <span>SELECTED PROJECT</span>
+              <code>{projectName}</code>
+              <small>{files.length} source and header files loaded</small>
+            </div>
+          )}
+
+          {uploadError && (
+            <div className="approval-box">
+              <AlertTriangle size={17} />
+              <div>
+                <b>Upload issue</b>
+                <p>{uploadError}</p>
+              </div>
+            </div>
+          )}
+
+          <label className="field-label">QNX COMPILER TARGET</label>
+
+          <select
+            className="field-select"
+            value={target}
+            onChange={event => {
+              setTarget(event.target.value)
+              setReviewOpen(false)
+              setResult(null)
+            }}
+          >
+            <option value="gcc_ntox86_64">
+              QNX x86_64
+            </option>
+            <option value="gcc_ntoaarch64le">
+              QNX ARM64
+            </option>
+          </select>
+
+          <div className="command-preview">
+            <span>BUILD OPERATION</span>
+            <code>QNX qcc -Wall -Wextra</code>
+            <small>Compiler invocation managed by ATORIAN backend.</small>
+          </div>
+
+          <div className="approval-box">
+            <ShieldCheck size={17} />
+            <div>
+              <b>Developer approval required</b>
+              <p>Review the selected files and compiler target before authorizing a build.</p>
+            </div>
+          </div>
+
+          {!reviewOpen ? (
+            <button
+              className="btn btn-primary full"
+              disabled={!files.length || building}
+              onClick={() => setReviewOpen(true)}
+            >
+              <Check size={15} />
+              Review build operation
+            </button>
+          ) : (
+            <div>
+              <div className="approval-box">
+                <ShieldCheck size={17} />
+                <div>
+                  <b>Build ready for approval</b>
+                  <p>{projectName} · {files.length} files · {target}</p>
+                </div>
+              </div>
+
+              <button
+                className="btn btn-primary full"
+                disabled={building}
+                onClick={runBuild}
+              >
+                <Play size={15} />
+                {building ? 'Building...' : 'Approve & Build'}
+              </button>
+
+              <button
+                className="btn btn-secondary full"
+                style={{ marginTop: 8 }}
+                disabled={building}
+                onClick={() => setReviewOpen(false)}
+              >
+                Cancel review
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="panel terminal-panel">
+          <div className="terminal-head">
+            <div>
+              <span className="terminal-dot red" />
+              <span className="terminal-dot yellow" />
+              <span className="terminal-dot green" />
+            </div>
+            <span>ATORIAN TERMINAL</span>
+            <span className="terminal-id">QNX SDP 8.0</span>
+          </div>
+
+          <div className="terminal-body">
+            {!result && !building && (
+              <div className="terminal-empty">
+                <Terminal size={24} />
+                <p>Build output will appear here.</p>
+                <small>Upload a project to begin.</small>
+              </div>
+            )}
+
+            {building && (
+              <div className="terminal-message">
+                <span className="term-prompt">$</span> QNX qcc
+                <br /><br />
+                <span className="term-muted">
+                  Sending source files to the QNX compiler through WSL...
+                </span>
+              </div>
+            )}
+
+            {result && (
+              <div className="terminal-message">
+                <b style={{ color: result.success ? '#4ade80' : '#f87171' }}>
+                  {result.success ? 'BUILD SUCCESS' : 'BUILD FAILED'}
+                </b>
+
+                <br /><br />
+
+                {result.compiler && (
+                  <>Compiler: {result.compiler}<br /></>
+                )}
+
+                {result.target && (
+                  <>Target: {result.target}<br /></>
+                )}
+
+                {result.exitCode !== undefined && (
+                  <>Exit code: {result.exitCode}<br /></>
+                )}
+
+                {result.artifact && (
+                  <>Artifact: {result.artifact}<br /></>
+                )}
+
+                {result.error && (
+                  <p>{result.error}</p>
+                )}
+
+                {result.output && (
+                  <>
+                    <br />
+                    <span className="term-muted">STANDARD OUTPUT</span>
+                    <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {result.output}
+                    </pre>
+                  </>
+                )}
+
+                {result.errors && (
+                  <>
+                    <br />
+                    <span className="term-muted">COMPILER ERRORS</span>
+                    <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {result.errors || 'No compiler errors reported.'}
+                    </pre>
+                  </>
+                )}
+
+                {result.note && (
+                  <p className="term-muted">{result.note}</p>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <section className="panel test-panel">
+        <div className="panel-title">
+          <div>
+            <h3>Test results</h3>
+            <p>Compilation and target runtime verification.</p>
+          </div>
+          <StatusTag tone="warning">Runtime testing pending</StatusTag>
         </div>
-        {approved && <div className="approval-actions"><span><AlertTriangle size={14}/> Preview only — execution unavailable</span><button className="btn btn-secondary btn-sm" onClick={()=>{setApproved(false);setShowOutput(false)}}>Dismiss</button></div>}
+
+        <div className="test-empty">
+          <div className="empty-graphic">
+            <ListChecks size={22} />
+          </div>
+          <div>
+            <b>Target execution not yet available</b>
+            <p>
+              ATORIAN can compile and link QNX applications. Running and
+              validating them requires a connected QNX target or supported runtime.
+            </p>
+          </div>
+        </div>
       </section>
     </div>
-    <section className="panel test-panel"><div className="panel-title"><div><h3>Test results</h3><p>QEMU and target test status.</p></div><StatusTag tone="warning">Not connected</StatusTag></div><div className="test-empty"><div className="empty-graphic"><ListChecks size={22}/></div><div><b>No test runs yet</b><p>Connect a QNX target and run a verified test to see results here.</p></div></div></section>
-  </div>
+  )
 }
 
 function Docs({ addToast }) {
@@ -937,7 +1336,7 @@ function Docs({ addToast }) {
   </div>
 }
 
-function SettingsPage({ addToast }) {
+function SettingsPage({ addToast, qnxEnvironment }) {
   const [model, setModel] = useState('Gemini (planned)')
   const [theme, setTheme] = useState('Dark')
   const [safe, setSafe] = useState(true)
@@ -947,11 +1346,56 @@ function SettingsPage({ addToast }) {
       <section className="panel settings-panel"><div className="panel-title"><div><h3>AI configuration</h3><p>Choose the planned AI provider for future backend integration.</p></div><Bot size={18} className="muted"/></div><label className="field-label">AI PROVIDER</label><select className="field-select" value={model} onChange={e=>setModel(e.target.value)}><option>Gemini (planned)</option><option>Other provider (future)</option></select><div className="settings-note"><Info size={15}/> No API key is stored or used in this frontend prototype.</div><button className="btn btn-secondary" onClick={()=>addToast('Provider preference is a prototype-only setting.')}>Save preference</button></section>
       <section className="panel settings-panel"><div className="panel-title"><div><h3>Developer safety</h3><p>Control how the assistant handles suggested actions.</p></div><ShieldCheck size={18} className="muted"/></div><div className="setting-row"><div><b>Require human approval</b><p>Review commands before execution.</p></div><button className={`toggle ${safe?'on':''}`} onClick={()=>setSafe(!safe)}><i/></button></div><div className="settings-note"><ShieldCheck size={15}/> Recommended for development involving embedded and real-time systems.</div></section>
       <section className="panel settings-panel"><div className="panel-title"><div><h3>Appearance</h3><p>Customize your workspace display.</p></div><SlidersHorizontal size={18} className="muted"/></div><label className="field-label">THEME</label><select className="field-select" value={theme} onChange={e=>setTheme(e.target.value)}><option>Dark</option><option>System (planned)</option><option>Light (planned)</option></select><div className="settings-note"><Info size={15}/> Dark theme is the active prototype design.</div></section>
-      <section className="panel settings-panel"><div className="panel-title"><div><h3>Environment</h3><p>QNX toolchain connection details.</p></div><Cpu size={18} className="muted"/></div><div className="env-row"><span>QNX SDP version</span><b>8.0 · Not detected</b></div><div className="env-row"><span>Target</span><b>Not configured</b></div><div className="env-row"><span>QEMU</span><b>Not detected</b></div><StatusTag tone="warning">Setup pending</StatusTag></section>
+    <section className="panel settings-panel">
+  <div className="panel-title">
+    <div>
+     <h3>Environment</h3>
+<p>QNX toolchain connection details.</p>
+</div>
+<Cpu size={18} className="muted"/>
+</div>
+
+<div className="env-row">
+  <span>QEMU Emulator</span>
+  <b>
+    {qnxEnvironment?.qemu?.detected
+      ? `Detected · ${qnxEnvironment.qemu.version}`
+      : 'Not detected'}
+  </b>
+</div>
+<div className="env-row">
+  <span>QNX Virtual Machine</span>
+  <b>
+    {qnxEnvironment?.qnxRuntime?.running
+      ? `Running · PID ${qnxEnvironment.qnxRuntime.pid}`
+      : 'Not running'}
+  </b>
+</div>
+
+<div className="env-row">
+  <span>QNX compiler (qcc)</span>
+  <b>
+    {qnxEnvironment?.compiler?.detected ? 'Detected' : 'Not detected'}
+  </b>
+</div>
+
+<div className="env-row">
+  <span>QNX target device</span>
+  <b>Not connected</b>
+</div>
+
+<StatusTag tone={qnxEnvironment?.compiler?.detected ? 'success' : 'warning'}>
+  {qnxEnvironment?.compiler?.detected ? 'Toolchain detected' : 'Setup pending'}
+</StatusTag>
+
+  <div className="settings-note">
+    <Info size={15}/>
+    QNX compiler detection does not mean a physical QNX device or runtime is connected.
+   </div>
+</section>
     </div>
   </div>
 }
-
 function Toast({ message, onClose }) {
   if (!message) return null
   return <div className="toast"><Info size={16}/><span>{message}</span><button onClick={onClose}><X size={15}/></button></div>
@@ -960,22 +1404,40 @@ function Toast({ message, onClose }) {
 export default function App() {
   const [page, setPage] = useState('overview')
   const [backendStatus, setBackendStatus] = useState('checking')
-
+const [qnxEnvironment, setQnxEnvironment] = useState(null)
 useEffect(() => {
   const checkBackend = async () => {
     try {
-      const response = await fetch('http://127.0.0.1:3001/api/health')
+      const response = await fetch(
+        'http://127.0.0.1:3001/api/health'
+      )
+
       const data = await response.json()
 
       setBackendStatus(
-        response.ok && data.status === 'online' ? 'online' : 'offline'
+        response.ok && data.status === 'online'
+          ? 'online'
+          : 'offline'
       )
-    } catch {
+
+      const environmentResponse = await fetch(
+        'http://127.0.0.1:3001/api/environment'
+      )
+
+      const environmentData = await environmentResponse.json()
+
+      setQnxEnvironment(
+        environmentResponse.ok ? environmentData : null
+      )
+
+    } catch (error) {
       setBackendStatus('offline')
+      setQnxEnvironment(null)
     }
   }
 
   checkBackend()
+
   const interval = setInterval(checkBackend, 5000)
 
   return () => clearInterval(interval)
@@ -994,18 +1456,34 @@ useEffect(() => {
     settings: ['Settings','Workspace preferences']
   }[page]
   const Page = {
-    overview: <Overview setPage={setPage}/>,
+   overview: (
+  <Overview
+    setPage={setPage}
+    qnxEnvironment={qnxEnvironment}
+  />
+),
     assistant: <Assistant addToast={addToast}/>,
     analyzer: <Analyzer addToast={addToast}/>,
     inspector: <Inspector addToast={addToast}/>,
     build: <Build addToast={addToast}/>,
     docs: <Docs addToast={addToast}/>,
-    settings: <SettingsPage addToast={addToast}/>
+    settings: (
+  <SettingsPage
+    addToast={addToast}
+    qnxEnvironment={qnxEnvironment}
+  />
+)
   }[page]
   return <div className="app-shell">
    <Sidebar page={page} setPage={setPage} collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} backendStatus={backendStatus}/>
     <main className={`main-area ${collapsed?'sidebar-collapsed':''}`}>
-      <Topbar title={pageInfo[0]} subtitle={pageInfo[1]} setMobileOpen={setMobileOpen} page={page}/>
+   <Topbar
+  title={pageInfo[0]}
+  subtitle={pageInfo[1]}
+  setMobileOpen={setMobileOpen}
+  page={page}
+  qnxEnvironment={qnxEnvironment}
+/>
       {Page}
       <footer className="app-footer"><span>ATORIAN QNX DEVELOPER ASSISTANT <i>·</i> FRONTEND PROTOTYPE</span><span>Built for QNX Global Hackathon 2026</span></footer>
     </main>
