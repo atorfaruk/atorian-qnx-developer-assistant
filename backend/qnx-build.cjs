@@ -144,6 +144,36 @@ function shellQuote(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
 
+function classifySourceFiles(validated) {
+  const cSourceFiles = validated.filter(file =>
+    path.posix.extname(file.path).toLowerCase() === '.c'
+  );
+
+  const cppSourceFiles = validated.filter(file =>
+    ['.cc', '.cpp', '.cxx'].includes(
+      path.posix.extname(file.path).toLowerCase()
+    )
+  );
+
+  if (cSourceFiles.length > 0 && cppSourceFiles.length > 0) {
+    throw new Error(
+      'Mixed C and C++ projects are not supported yet. Use one source language per build.'
+    );
+  }
+
+  const sourceFiles = cSourceFiles.length > 0
+    ? cSourceFiles
+    : cppSourceFiles;
+
+  if (sourceFiles.length === 0) {
+    throw new Error('No C or C++ source files were found in the project.');
+  }
+
+  return {
+    sourceFiles,
+    isCpp: cppSourceFiles.length > 0
+  };
+}
 async function buildProject(files, target = 'gcc_ntox86_64') {
   const validated = validateProjectFiles(files);
 
@@ -155,21 +185,13 @@ async function buildProject(files, target = 'gcc_ntox86_64') {
   if (!allowedTargets.has(target)) {
     throw new Error('Unsupported QNX compiler target.');
   }
-
-  const sourceFiles = validated.filter(file =>
-    ['.c'].includes(path.posix.extname(file.path).toLowerCase())
-  );
-
-  if (sourceFiles.length === 0) {
-    throw new Error('No C source files were found in the project.');
-  }
+     const { sourceFiles, isCpp } = classifySourceFiles(validated);
 
   fs.mkdirSync(QNX_CONFIG.buildRoot, { recursive: true });
 
   const buildDirectory = fs.mkdtempSync(
     path.join(QNX_CONFIG.buildRoot, 'build-')
   );
-
   try {
     for (const file of validated) {
       const destination = path.join(
@@ -215,7 +237,7 @@ async function buildProject(files, target = 'gcc_ntox86_64') {
     const script = [
       `cd ${shellQuote(wslDirectory)}`,
       `source ${shellQuote(QNX_CONFIG.environmentScript)}`,
-      `qcc -V${target} -Wall -Wextra ${sourceArguments} -o ${outputName}`
+      `qcc -V${target} ${isCpp ? '-x c++' : ''} -Wall -Wextra ${sourceArguments} -o ${outputName}`
     ].join(' && ');
 
     const result = await runProcess(
@@ -251,5 +273,6 @@ async function buildProject(files, target = 'gcc_ntox86_64') {
 module.exports = {
   QNX_CONFIG,
   validateProjectFiles,
+  classifySourceFiles,
   buildProject
 };

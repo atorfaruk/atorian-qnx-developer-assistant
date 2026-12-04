@@ -16,3 +16,7 @@ backend/*.before-functions.cjs
 
 # Empty temporary file
 src/qnx-test
+# QNX build artifacts
+/mutex_example
+/mutex_example.o
+/atorian-build-output

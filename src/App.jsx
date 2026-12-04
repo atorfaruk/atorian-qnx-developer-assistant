@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   Activity, AlertCircle, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight,
   Bot, BookOpen, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp,
@@ -198,29 +200,113 @@ function Assistant({ addToast }) {
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState([])
   const [mode, setMode] = useState('QNX Development')
-  const send = () => {
-    if (!input.trim()) return
-    setMessages(m => [...m, {role:'user', text:input.trim()}])
-    setInput('')
-    addToast('Message saved in this prototype. Connect the AI backend to receive generated answers.')
+  const [aiConnected, setAiConnected] = useState(false)
+const send = async () => {
+  const message = input.trim();
+  if (!message) return;
+
+  setMessages(m => [
+    ...m,
+    { role: 'user', text: message }
+  ]);
+
+  setInput('');
+
+  try {
+    const response = await fetch(
+      'http://127.0.0.1:3001/api/assistant/chat',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ message })
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || 'AI request failed.');
+    }
+
+    setMessages(m => [
+      ...m,
+      { role: 'assistant', text: data.reply, sources: data.sources || [] }
+    ]);
+
+    // AI successfully responded
+    setAiConnected(true);
+
+    addToast(`Answer generated using ${data.provider}.`);
+
+  } catch (error) {
+    // AI request failed
+    setAiConnected(false);
+
+    setMessages(m => [
+      ...m,
+      {
+        role: 'assistant',
+        text: `Unable to generate an answer: ${error.message}`
+      }
+    ]);
+
+    addToast('AI connection failed.');
   }
+};
+
   return <div className="page-content assistant-page">
     <PageHeading eyebrow="AI WORKSPACE" title="QNX AI Assistant" desc="Your companion for understanding QNX development concepts and workflows."/>
     <div className="assistant-layout">
       <section className="panel chat-panel">
-        <div className="chat-header"><div className="assistant-identity"><div className="assistant-orb"><Bot size={20}/></div><div><b>ATORIAN Assistant</b><span><i className="status-dot amber"/> AI service not connected</span></div></div><button className="icon-btn" onClick={() => setMessages([])} title="Clear conversation"><RefreshCw size={16}/></button></div>
+        <div className="chat-header"><div className="assistant-identity"><div className="assistant-orb"><Bot size={20}/></div><div><b>ATORIAN Assistant</b>
+<span>
+  <i className={`status-dot ${aiConnected ? 'green' : 'amber'}`} />
+  {aiConnected ? 'AI service connected' : 'AI service not connected'}
+</span>
+        </div></div><button className="icon-btn" onClick={() => setMessages([])} title="Clear conversation"><RefreshCw size={16}/></button></div>
         <div className="chat-body">
           {messages.length === 0 ? <div className="chat-welcome"><div className="large-orb"><Sparkles size={27}/></div><h2>What are you working on?</h2><p>Ask a question about QNX concepts, development workflows or troubleshooting. AI responses will be available after backend integration.</p>
             <div className="prompt-grid">
               {['Explain QNX Neutrino architecture','How do I build a QNX application?','What is a QNX buildfile?','Help me understand compiler errors'].map(p => <button key={p} onClick={() => setInput(p)}>{p}<ArrowUpRight size={14}/></button>)}
             </div>
-          </div> : <div className="message-list">{messages.map((m,i)=><div className={`message ${m.role}`} key={i}><div className="message-avatar">{m.role==='user'?'U':<Bot size={15}/>}</div><div><span className="message-role">{m.role==='user'?'YOU':'ATORIAN'}</span><p>{m.text}</p></div></div>)}</div>}
+          </div> : <div className="message-list">{messages.map((m,i)=><div className={`message ${m.role}`} key={i}><div className="message-avatar">{m.role==='user'?'U':<Bot size={15}/>}</div><div className="message-content">
+  <span className="message-role">{m.role==='user'?'YOU':'ATORIAN'}</span>
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.text}</ReactMarkdown>
+          {m.role === 'assistant' && m.sources?.length > 0 && (
+  <div className="message-sources">
+    <strong>Retrieved QNX documentation</strong>
+    {m.sources.map((source, index) => (
+      <a
+        key={`${source.url}-${index}`}
+        href={source.url}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {source.title}
+      </a>
+    ))}
+  </div>
+)}
+          </div></div>)}</div>}
         </div>
-        <div className="chat-composer"><div className="composer-tools"><select value={mode} onChange={e=>setMode(e.target.value)}><option>QNX Development</option><option>Build Troubleshooting</option><option>Learning Mode</option></select><span className="composer-note">Prototype · No AI connection</span></div><div className="composer-input"><textarea value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}}} placeholder="Ask ATORIAN about QNX development..." rows="2"/><button className="send-btn" onClick={send} disabled={!input.trim()}><Send size={17}/></button></div></div>
+        <div className="chat-composer"><div className="composer-tools"><select value={mode} onChange={e=>setMode(e.target.value)}><option>QNX Development</option><option>Build Troubleshooting</option><option>Learning Mode</option></select>
+       <span className="composer-note">
+  {aiConnected ? 'AI Connected · Ready' : 'AI Not Connected'}
+</span>
+        </div><div className="composer-input"><textarea value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}}} placeholder="Ask ATORIAN about QNX development..." rows="2"/><button className="send-btn" onClick={send} disabled={!input.trim()}><Send size={17}/></button></div></div>
       </section>
       <aside className="assistant-side">
         <div className="panel side-card"><div className="panel-title"><h3>Suggested topics</h3></div>{['QNX Neutrino RTOS','Processes and threads','Message passing','Buildfiles and make','QNX SDP toolchain'].map((x,i)=><button className="topic-row" key={x} onClick={()=>setInput(`Explain ${x} in QNX 8.0`)}><span>{x}</span><ChevronRight size={15}/></button>)}</div>
-        <div className="panel side-card"><div className="side-card-icon"><BookOpen size={18}/></div><h3>Grounded answers</h3><p>When connected, ATORIAN will retrieve relevant official QNX documentation and include source references with technical explanations.</p><StatusTag tone="warning">Not connected</StatusTag></div>
+        <div className="panel side-card"><div className="side-card-icon"><BookOpen size={18}/></div><h3>Grounded answers</h3>
+        <p>
+  ATORIAN retrieves relevant official QNX documentation to support technical explanations.
+</p>
+        <StatusTag tone={aiConnected ? 'success' : 'warning'}>
+  {aiConnected ? 'Connected' : 'Not connected'}
+</StatusTag>
+        </div>
         <div className="privacy-note"><ShieldCheck size={16}/><span>Developer-controlled workflow. Suggestions are not executed automatically.</span></div>
       </aside>
     </div>
@@ -1325,15 +1411,187 @@ function Build({ addToast }) {
 }
 
 function Docs({ addToast }) {
-  const [query, setQuery] = useState('')
-  const filtered = docs.filter(d => (d.title+d.desc+d.category).toLowerCase().includes(query.toLowerCase()))
-  return <div className="page-content">
-    <PageHeading eyebrow="KNOWLEDGE BASE" title="Documentation Intelligence" desc="Find and understand technical resources for QNX development."/>
-    <section className="docs-hero"><div className="docs-orb"><BookOpen size={24}/></div><h2>Find the guidance you need.</h2><p>Search technical topics and documentation. Official QNX source retrieval will be connected in a later development stage.</p><div className="docs-search"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search QNX topics, guides and references..."/><kbd>⌘ K</kbd></div></section>
-    <div className="docs-toolbar"><div><h3>Suggested resources</h3><p>Starter topics for your QNX learning journey.</p></div><StatusTag tone="warning">Sample index</StatusTag></div>
-    <div className="docs-grid">{filtered.map(d=><button className="doc-card" key={d.title} onClick={()=>addToast('This is a suggested resource entry. Official document linking will be added after source verification.')}><div className="doc-icon"><FileText size={19}/></div><span className="doc-category">{d.category}</span><b>{d.title}</b><p>{d.desc}</p><span className="doc-open">Open resource <ArrowUpRight size={14}/></span></button>)}</div>
-    <div className="info-strip"><Info size={16}/><span>These are suggested topic placeholders, not live QNX documentation. We will connect and verify official QNX sources before enabling documentation answers.</span></div>
-  </div>
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const search = query.trim();
+
+    if (!search) {
+      setResults([]);
+      setError('');
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      setError('');
+
+      try {
+        const response = await fetch(
+          `http://127.0.0.1:3001/api/docs/search?q=${encodeURIComponent(search)}`,
+          { signal: controller.signal }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.error || 'Documentation search failed.');
+        }
+
+        setResults(data.results || []);
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setError(err.message || 'Could not retrieve QNX documentation.');
+          setResults([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }, 400);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+
+  return (
+    <div className="page-content">
+      <PageHeading
+        eyebrow="KNOWLEDGE BASE"
+        title="Documentation Intelligence"
+        desc="Search and retrieve official QNX SDP 8.0 technical documentation."
+      />
+
+      <section className="docs-hero">
+        <div className="docs-orb">
+          <BookOpen size={24} />
+        </div>
+
+        <h2>Find the guidance you need.</h2>
+
+        <p>
+          Search official QNX documentation, API references,
+          development guides and technical concepts.
+        </p>
+
+        <div className="docs-search">
+          <Search size={18} />
+
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Search QNX APIs, topics and references..."
+          />
+
+          <kbd>QNX 8.0</kbd>
+        </div>
+      </section>
+
+      <div className="docs-toolbar">
+        <div>
+          <h3>Documentation results</h3>
+          <p>
+            {query.trim()
+              ? `${results.length} matching documents`
+              : 'Search to retrieve official QNX resources.'}
+          </p>
+        </div>
+
+        <StatusTag tone="success">
+          Official QNX sources
+        </StatusTag>
+      </div>
+
+      {loading && (
+        <div className="info-strip">
+          <RefreshCw size={16} />
+          <span>Searching QNX documentation...</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="info-strip">
+          <AlertCircle size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {!query.trim() && !loading && (
+        <div className="empty-state">
+          <div className="empty-graphic">
+            <BookOpen size={24} />
+          </div>
+          <strong>Search the QNX knowledge base</strong>
+          <p>
+            Try MsgSend, pthread_mutex_lock, process management
+            or memory management.
+          </p>
+        </div>
+      )}
+
+      {!loading && !error && query.trim() && results.length === 0 && (
+        <div className="empty-state">
+          <FileSearch size={24} />
+          <strong>No matching documentation found</strong>
+          <p>Try another QNX API name or technical search term.</p>
+        </div>
+      )}
+
+      <div className="docs-grid">
+        {results.map((document, index) => (
+          <article className="doc-card" key={`${document.url}-${index}`}>
+            <div className="doc-icon">
+              <FileText size={19} />
+            </div>
+
+            <span className="doc-category">
+              QNX SDP 8.0 · Official documentation
+            </span>
+
+            <b>{document.title}</b>
+
+            <p>
+              {document.content.slice(0, 450)}
+              {document.content.length > 450 ? '...' : ''}
+            </p>
+
+            {document.matchedTerms?.length > 0 && (
+              <small>
+                Matched: {document.matchedTerms.join(', ')}
+              </small>
+            )}
+
+            <a
+              className="doc-open"
+              href={document.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open official QNX source <ExternalLink size={14} />
+            </a>
+          </article>
+        ))}
+      </div>
+
+      <div className="info-strip">
+        <ShieldCheck size={16} />
+        <span>
+          Search results are retrieved from the local ATORIAN
+          documentation index. Original documents remain hosted
+          by QNX.
+        </span>
+      </div>
+    </div>
+  );
 }
 
 function SettingsPage({ addToast, qnxEnvironment }) {
