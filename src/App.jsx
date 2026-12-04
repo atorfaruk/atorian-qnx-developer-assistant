@@ -6,7 +6,7 @@ import {
   Bot, BookOpen, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp,
   Clock3, Code2, Command, Cpu, FileCode2, FileSearch, FileText, Folder,
   FolderOpen, FolderSearch, Gauge, GitBranch, HardDrive, Home, Info, LayoutDashboard,
-  LifeBuoy, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose,
+LifeBuoy, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
   Play, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Terminal,
   Upload, X, Zap, SlidersHorizontal, ExternalLink, Copy, RefreshCw, Wrench
 } from 'lucide-react'
@@ -55,7 +55,13 @@ function Sidebar({ page, setPage, collapsed, setCollapsed, mobileOpen, setMobile
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
       <div className="sidebar-top">
         <Logo />
-        <button className="icon-btn collapse-btn" onClick={() => setCollapsed(!collapsed)} title="Collapse sidebar"><PanelLeftClose size={17}/></button>
+      <button
+  className="icon-btn collapse-btn"
+  onClick={() => setCollapsed(!collapsed)}
+  title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+>
+  {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+</button>
         <button className="icon-btn mobile-close" onClick={() => setMobileOpen(false)}><X size={18}/></button>
       </div>
       <div className="workspace-switch">
