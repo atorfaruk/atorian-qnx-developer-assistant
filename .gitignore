@@ -1,4 +1,4 @@
-﻿node_modules/
+node_modules/
 dist/
 .env
 .env.*
@@ -20,3 +20,11 @@ src/qnx-test
 /mutex_example
 /mutex_example.o
 /atorian-build-output
+# ATORIAN runtime security files
+backend/qnx-runtime-secret.tmp
+
+# Local QNX runtime data
+backend/data/
+qnx-runtime-secret.tmp
+*.bak
+*.before-*.bak

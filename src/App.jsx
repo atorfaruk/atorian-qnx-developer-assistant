@@ -10,7 +10,8 @@ LifeBuoy, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, Panel
   Play, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Terminal,
   Upload, X, Zap, SlidersHorizontal, ExternalLink, Copy, RefreshCw, Wrench
 } from 'lucide-react'
-
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:3001'
 const navGroups = [
   { label: 'WORKSPACE', items: [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -191,14 +192,52 @@ function Overview({ setPage, qnxEnvironment }) {
         <div className="empty-state"><div className="empty-graphic"><Activity size={24}/></div><strong>No activity yet</strong><p>When you start using ATORIAN, your recent analyses and project actions will appear here.</p></div>
       </section>
     </div>
-    <section className="panel setup-panel">
-      <div className="panel-title"><div><h3>Environment setup</h3><p>Prepare your workstation for QNX development.</p></div><StatusTag tone="warning">Not connected</StatusTag></div>
-      <div className="setup-steps">
-        <div className="setup-step"><span className="step-number">01</span><div><b>Create your myQNX account</b><small>Access QNX Everywhere and its non-commercial licence.</small></div><StatusTag>To do</StatusTag></div>
-        <div className="setup-step"><span className="step-number">02</span><div><b>Install QNX SDP 8.0</b><small>Prepare the QNX development toolchain.</small></div><StatusTag>To do</StatusTag></div>
-        <div className="setup-step"><span className="step-number">03</span><div><b>Configure a QEMU target</b><small>Prepare a virtual environment for testing.</small></div><StatusTag>To do</StatusTag></div>
+       <section className="panel setup-panel">
+      <div className="panel-title">
+        <div>
+          <h3>Environment setup</h3>
+          <p>Prepare your workstation for QNX development.</p>
+        </div>
+        <StatusTag tone={qnxEnvironment?.qnxRuntime?.emulatorRunning ? 'success' : 'warning'}>
+          {qnxEnvironment?.qnxRuntime?.emulatorRunning ? 'QEMU process detected' : 'QEMU process not detected'}
+        </StatusTag>
       </div>
-    </section>
+
+      <div className="setup-steps">
+        <div className="setup-step">
+          <span className="step-number">01</span>
+          <div>
+            <b>Create your myQNX account</b>
+            <small>Access QNX Everywhere and its non-commercial licence.</small>
+          </div>
+          <StatusTag tone="warning">Unverified</StatusTag>
+        </div>
+
+        <div className="setup-step">
+          <span className="step-number">02</span>
+          <div>
+            <b>Install QNX SDP 8.0</b>
+            <small>Prepare the QNX development toolchain.</small>
+          </div>
+          <StatusTag tone={qnxEnvironment?.compiler?.detected ? 'success' : 'warning'}>
+            {qnxEnvironment?.compiler?.detected ? 'Detected' : 'To do'}
+          </StatusTag>
+        </div>
+
+        <div className="setup-step">
+          <span className="step-number">03</span>
+          <div>
+            <b>Configure a QEMU target</b>
+            <small>QEMU process detection only; this does not confirm that QNX has booted.</small>
+          </div>
+          <StatusTag tone={qnxEnvironment?.qnxRuntime?.emulatorRunning ? 'success' : 'warning'}>
+            {qnxEnvironment?.qnxRuntime?.emulatorRunning
+              ? `Detected - PID ${qnxEnvironment.qnxRuntime.pid}`
+              : 'Not running'}
+          </StatusTag>
+        </div>
+      </div>
+        </section>
   </div>
 }
 
@@ -220,7 +259,7 @@ const send = async () => {
 
   try {
     const response = await fetch(
-      'http://127.0.0.1:3001/api/assistant/chat',
+     `${API_BASE_URL}/api/assistant/chat`,
       {
         method: 'POST',
         headers: {
@@ -328,6 +367,9 @@ function Analyzer({ addToast }) {
   const [loading, setLoading] = useState(false)
   const [tab, setTab] = useState('paste')
 
+const [aiResult, setAiResult] = useState(null)
+const [aiError, setAiError] = useState('')
+const [aiLoading, setAiLoading] = useState(false)
   const run = async () => {
     if (!log.trim()) {
       addToast('Paste a build log or select a file first.')
@@ -339,7 +381,7 @@ function Analyzer({ addToast }) {
     setResult(null)
 
     try {
-      const response = await fetch('http://127.0.0.1:3001/api/analyze-log', {
+      const response = await fetch(`${API_BASE_URL}/api/analyze-log`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ log })
@@ -358,6 +400,48 @@ function Analyzer({ addToast }) {
       addToast('Build log analysis failed.')
     } finally {
       setLoading(false)
+    }
+  }
+
+  const runAiDiagnosis = async () => {
+    if (!log.trim()) {
+      addToast('Paste a build log or select a file first.')
+      return
+    }
+
+    setAiLoading(true)
+    setAiError('')
+    setAiResult(null)
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/analyze-build-error`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ log })
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'AI diagnosis request failed.')
+      }
+
+      if (!data.reply) {
+        throw new Error('The AI backend returned no diagnosis.')
+      }
+
+     setAiResult(data)
+
+addToast(
+  data.diagnosisMode === 'deterministic_fallback'
+    ? 'Deterministic fallback analysis completed.'
+    : 'AI build diagnosis completed.'
+)
+    } catch (err) {
+      setAiError(err.message || 'Could not reach the AI diagnosis backend.')
+      addToast('AI diagnosis failed.')
+    } finally {
+      setAiLoading(false)
     }
   }
 
@@ -391,11 +475,13 @@ function Analyzer({ addToast }) {
             <textarea
               className="log-editor"
               value={log}
-              onChange={e => {
-                setLog(e.target.value)
-                setResult(null)
-                setError('')
-              }}
+             onChange={e => {
+  setLog(e.target.value)
+  setResult(null)
+  setError('')
+  setAiResult(null)
+  setAiError('')
+}}
               placeholder="Paste your actual QNX compiler or build output here..."
               spellCheck="false"
             />
@@ -411,10 +497,11 @@ function Analyzer({ addToast }) {
               onChange={e => {
                 const file = e.target.files?.[0]
                 if (!file) return
-
-                setFileName(file.name)
-                setResult(null)
-                setError('')
+setFileName(file.name)
+setResult(null)
+setError('')
+setAiResult(null)
+setAiError('')
 
                 const reader = new FileReader()
                 reader.onload = () => setLog(String(reader.result || ''))
@@ -431,6 +518,14 @@ function Analyzer({ addToast }) {
             <Sparkles size={15}/>
             {loading ? 'Analysing...' : 'Analyse output'}
           </button>
+          <button
+  className="btn btn-primary"
+  onClick={runAiDiagnosis}
+  disabled={aiLoading || !log.trim()}
+>
+  <Sparkles size={15}/>
+  {aiLoading ? 'Diagnosing...' : 'AI Diagnosis'}
+</button>
         </div>
       </section>
 
@@ -438,11 +533,99 @@ function Analyzer({ addToast }) {
         <div className="panel-title">
           <div>
             <h3>Analysis results</h3>
-            <p>Diagnostics extracted from your supplied log.</p>
+            <p>Local diagnostics and AI-powered QNX build analysis.</p>
           </div>
           <FileSearch size={18} className="muted"/>
         </div>
 
+        {/* AI diagnosis error */}
+        {aiError && (
+          <div className="empty-state">
+            <AlertCircle size={20}/>
+            <strong>AI diagnosis failed</strong>
+            <p>{aiError}</p>
+          </div>
+        )}
+
+        {/* AI diagnosis results */}
+        {aiResult && (
+          <div className="result-content">
+            <div className="issue-heading">
+              <span className="issue-icon">
+                <Sparkles size={18}/>
+              </span>
+            <div>
+  <b>
+    {aiResult.diagnosisMode === 'deterministic_fallback'
+      ? 'Deterministic Build Analysis'
+      : 'AI Build Diagnosis'}
+  </b>
+
+  <small>
+    {aiResult.diagnosisMode === 'deterministic_fallback'
+      ? `Local diagnostic parser · ${aiResult.fallbackReason ? 'AI providers unavailable' : 'AI response rejected'}`
+      : `${aiResult.provider} · ${aiResult.model}`}
+  </small>
+</div>
+            </div>
+
+
+<div className="result-block ai-markdown">
+  <ReactMarkdown
+    remarkPlugins={[remarkGfm]}
+    components={{
+      a: ({ children, href }) => (
+        <a href={href} target="_blank" rel="noreferrer">
+          {children}
+        </a>
+      ),
+      pre: ({ children }) => (
+        <pre style={{
+          overflowX: 'auto',
+          padding: 14,
+          borderRadius: 8,
+          background: '#080d18'
+        }}>
+          {children}
+        </pre>
+      ),
+      code: ({ children, className }) => (
+        <code className={className}>
+          {children}
+        </code>
+      ),
+      table: ({ children }) => (
+        <div style={{ overflowX: 'auto' }}>
+          <table>{children}</table>
+        </div>
+      )
+    }}
+  >
+    {aiResult.reply}
+  </ReactMarkdown>
+</div>
+
+
+            {aiResult.sources?.length > 0 && (
+              <div className="result-block">
+                <label>OFFICIAL QNX DOCUMENTATION SOURCES</label>
+                {aiResult.sources.map((source, index) => (
+                  <p key={index}>
+                    <a
+                      href={source.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {source.title}
+                    </a>
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Local parser results */}
         {error ? (
           <div className="empty-state">
             <AlertCircle size={24}/>
@@ -455,48 +638,72 @@ function Analyzer({ addToast }) {
               <AlertTriangle size={23}/>
             </div>
             <strong>Ready for analysis</strong>
-            <p>Submit a real compiler log to extract its diagnostics.</p>
+            <p>
+              Submit a real compiler log to extract its diagnostics.
+              You can also run the AI diagnosis separately.
+            </p>
           </div>
         ) : (
           <div className="result-content">
             <div className="demo-warning">
               <Info size={15}/>
-              Parsed by {result.parser}. No AI diagnosis or build execution was performed.
+              Parsed by {result.parser}. This section shows local parser
+              results; AI diagnosis is displayed separately above.
             </div>
 
             <div className="issue-heading">
-              <span className="issue-icon"><AlertCircle size={18}/></span>
+              <span className="issue-icon">
+                <AlertCircle size={18}/>
+              </span>
               <div>
                 <b>Diagnostic summary</b>
-                <small>{result.summary.total} recognised diagnostic lines</small>
+                <small>
+                  {result.summary.total} recognised diagnostic lines
+                </small>
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '16px 0' }}>
-              <StatusTag tone="danger">Errors: {result.summary.errors}</StatusTag>
-              <StatusTag tone="warning">Warnings: {result.summary.warnings}</StatusTag>
-              <StatusTag tone="info">Notes: {result.summary.notes}</StatusTag>
+            <div style={{
+              display: 'flex',
+              gap: 10,
+              flexWrap: 'wrap',
+              margin: '16px 0'
+            }}>
+              <StatusTag tone="danger">
+                Errors: {result.summary.errors}
+              </StatusTag>
+              <StatusTag tone="warning">
+                Warnings: {result.summary.warnings}
+              </StatusTag>
+              <StatusTag tone="info">
+                Notes: {result.summary.notes}
+              </StatusTag>
             </div>
 
             {result.diagnostics.length === 0 ? (
               <div className="result-block">
                 <strong>No recognised diagnostics found.</strong>
-                <p>The parser did not find lines matching its supported compiler diagnostic format. This does not prove that the build is error-free.</p>
+                <p>
+                  The parser did not find lines matching its supported
+                  compiler diagnostic format. This does not prove that
+                  the build is error-free.
+                </p>
               </div>
             ) : (
               result.diagnostics.map((item, index) => (
                 <div className="result-block" key={index}>
                   <label>{item.severity.toUpperCase()}</label>
                   <code>{item.message}</code>
-                <p>
-  {item.file ? (
-    <>
-      File: {item.file} · Line: {item.line ?? 'N/A'} · Column: {item.column ?? 'N/A'}
-    </>
-  ) : (
-    'Location unavailable (linker/build diagnostic)'
-  )}
-</p>
+                  <p>
+                    {item.file ? (
+                      <>
+                        File: {item.file} · Line: {item.line ?? 'N/A'}
+                        {' '}· Column: {item.column ?? 'N/A'}
+                      </>
+                    ) : (
+                      'Location unavailable (linker/build diagnostic)'
+                    )}
+                  </p>
                 </div>
               ))
             )}
@@ -520,11 +727,16 @@ function Analyzer({ addToast }) {
           </div>
         )}
       </section>
-    </div>
 
-    <div className="info-strip">
-      <ShieldCheck size={16}/>
-      <span>This version performs real local log parsing. AI explanations, automatic fixes and QNX build execution are not yet implemented.</span>
+      <div className="info-strip">
+        <ShieldCheck size={16}/>
+        <span>
+          Real local compiler-log parsing and AI-powered QNX build diagnosis
+          are available. AI recommendations require developer review.
+          No source files are modified automatically, and this analyzer
+          does not execute target binaries.
+        </span>
+      </div>
     </div>
   </div>
 }
@@ -548,7 +760,7 @@ const scanEnvironment = async () => {
   setEnvironment(null)
 
   try {
-    const response = await fetch('http://127.0.0.1:3001/api/environment')
+    const response = await fetch(`${API_BASE_URL}/api/environment`)
     const data = await response.json()
 
     if (!response.ok || data.error) {
@@ -577,7 +789,7 @@ const scanEnvironment = async () => {
 
     try {
       const response = await fetch(
-        'http://127.0.0.1:3001/api/project/inspect',
+       `${API_BASE_URL}/api/project/inspect`,
         {
           method: 'POST',
           headers: {
@@ -1067,7 +1279,173 @@ function Build({ addToast }) {
   const [reviewOpen, setReviewOpen] = useState(false)
   const [building, setBuilding] = useState(false)
   const [result, setResult] = useState(null)
+  const [running, setRunning] = useState(false)
+  const [runtimeResult, setRuntimeResult] = useState(null)
+  const [runtimeApproval, setRuntimeApproval] = useState(false)
+  const [runtimeError, setRuntimeError] = useState('')
+    // ATORIAN QNX Runtime Agent status
+  const [runtimeAgentStatus, setRuntimeAgentStatus] = useState(null)
+  const [runtimeStatusLoading, setRuntimeStatusLoading] = useState(false)
+    // ATORIAN native QNX IPC testing
+  const [ipcBuilding, setIpcBuilding] = useState(false)
+  const [ipcBuildResult, setIpcBuildResult] = useState(null)
+  const [ipcRunning, setIpcRunning] = useState(false)
+  const [ipcRunResult, setIpcRunResult] = useState(null)
+  const [ipcApproval, setIpcApproval] = useState(false)
+  const [ipcError, setIpcError] = useState('')
+  const [ipcHistory, setIpcHistory] = useState([])
+  const [ipcHistoryLoading, setIpcHistoryLoading] = useState(false)
 
+    const checkRuntimeAgentStatus = async () => {
+    setRuntimeStatusLoading(true)
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/qnx/runtime-status`
+      )
+
+      const data = await response.json()
+
+      if (!response.ok || !data.success) {
+        throw new Error('Runtime status check failed.')
+      }
+
+      setRuntimeAgentStatus(data)
+    } catch (error) {
+      setRuntimeAgentStatus({
+        success: false,
+        reachable: false,
+        error: error.message
+      })
+    } finally {
+      setRuntimeStatusLoading(false)
+    }
+  }
+  const loadIpcHistory = async () => {
+    setIpcHistoryLoading(true)
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/qnx/test-history`
+      )
+
+      const data = await response.json()
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || 'Could not load test history.')
+      }
+
+      setIpcHistory(data.history || [])
+    } catch (error) {
+      setIpcError(error.message)
+    } finally {
+      setIpcHistoryLoading(false)
+    }
+  }
+
+ useEffect(() => {
+    loadIpcHistory()
+    checkRuntimeAgentStatus()
+
+    const statusInterval = setInterval(() => {
+      checkRuntimeAgentStatus()
+    }, 10000)
+
+    return () => clearInterval(statusInterval)
+  }, [])
+  const buildIpcTest = async () => {
+    if (ipcBuilding) return
+
+    setIpcBuilding(true)
+    setIpcError('')
+    setIpcBuildResult(null)
+    setIpcRunResult(null)
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/build-ipc-test`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            approved: true,
+            target: 'gcc_ntox86_64'
+          })
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'IPC build failed.')
+      }
+
+      setIpcBuildResult(data)
+      await loadIpcHistory()
+
+      addToast(
+        data.success
+          ? 'QNX IPC test runner compiled successfully.'
+          : 'QNX IPC test build failed.'
+      )
+    } catch (error) {
+      setIpcError(error.message)
+      addToast('IPC build request failed.')
+    } finally {
+      setIpcBuilding(false)
+    }
+  }
+
+  const runIpcTest = async () => {
+    if (
+      !ipcBuildResult?.success ||
+      !ipcBuildResult?.artifactId ||
+      ipcRunning
+    ) return
+
+    setIpcRunning(true)
+    setIpcError('')
+    setIpcRunResult(null)
+    setIpcApproval(false)
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/run-ipc-test`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            approved: true,
+            artifactId: ipcBuildResult.artifactId
+          })
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'IPC runtime test failed.')
+      }
+
+      setIpcRunResult(data)
+      await loadIpcHistory()
+
+      addToast(
+        data.success
+          ? 'Native QNX IPC test passed.'
+          : 'Native QNX IPC test failed.'
+      )
+    } catch (error) {
+      setIpcError(error.message)
+      addToast('IPC runtime request failed.')
+    } finally {
+      setIpcRunning(false)
+    }
+  }
   const handleFolderUpload = async (event) => {
     const selected = Array.from(event.target.files || [])
     setUploadError('')
@@ -1142,7 +1520,7 @@ function Build({ addToast }) {
     setResult(null)
 
     try {
-      const response = await fetch('http://127.0.0.1:3001/api/build', {
+      const response = await fetch(`${API_BASE_URL}/api/build`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -1178,7 +1556,47 @@ function Build({ addToast }) {
       setBuilding(false)
     }
   }
+  const runOnQnx = async () => {
+    if (!result?.success || !result?.artifactId || running) {
+      return
+    }
 
+    setRunning(true)
+    setRuntimeResult(null)
+    setRuntimeError('')
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/run-on-qnx`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          artifactId: result.artifactId,
+          approved: true
+        })
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.error || 'QNX execution request failed.')
+      }
+
+      setRuntimeResult(data)
+
+      addToast(
+        data.success
+          ? 'QNX application executed successfully.'
+          : 'QNX application execution failed.'
+      )
+    } catch (error) {
+      setRuntimeError(error.message || 'QNX execution failed.')
+      addToast('QNX runtime request failed.')
+    } finally {
+      setRunning(false)
+    }
+  }
   return (
     <div className="page-content">
       <PageHeading
@@ -1389,29 +1807,301 @@ function Build({ addToast }) {
           </div>
         </section>
       </div>
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>QNX Runtime Agent</h2>
+            <p>Live connection status of your QNX runtime service.</p>
+          </div>
 
+          <StatusTag
+            status={
+              runtimeAgentStatus?.reachable
+                ? 'success'
+                : runtimeStatusLoading
+                  ? 'warning'
+                  : 'error'
+            }
+            label={
+              runtimeStatusLoading
+                ? 'Checking...'
+                : runtimeAgentStatus?.reachable
+                  ? 'Reachable'
+                  : 'Unavailable'
+            }
+          />
+        </div>
+
+        <div className="runtime-status-details">
+          <p>
+            <strong>Host:</strong>{' '}
+            {runtimeAgentStatus?.host || '127.0.0.1'}
+          </p>
+          <p>
+            <strong>Port:</strong>{' '}
+            {runtimeAgentStatus?.port || 18001}
+          </p>
+          <p>
+            <strong>Last checked:</strong>{' '}
+            {runtimeAgentStatus?.checkedAt
+              ? new Date(runtimeAgentStatus.checkedAt).toLocaleTimeString()
+              : 'Not checked yet'}
+          </p>
+        </div>
+
+        <button
+          className="secondary-button"
+          onClick={checkRuntimeAgentStatus}
+          disabled={runtimeStatusLoading}
+        >
+          <RefreshCw size={16} />
+          {runtimeStatusLoading ? 'Checking...' : 'Refresh Connection'}
+        </button>
+      </section>
+
+            <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>Native QNX IPC Test Suite</h2>
+            <p>Build and execute native QNX message-passing tests.</p>
+          </div>
+          <StatusTag status="success" label="QNX IPC" />
+        </div>
+
+        {ipcError && (
+          <div className="error-message">
+            <AlertTriangle size={16} />
+            {ipcError}
+          </div>
+        )}
+
+        <div className="action-row">
+          <button
+            className="primary-button"
+            onClick={buildIpcTest}
+            disabled={ipcBuilding}
+          >
+            <Wrench size={16} />
+            {ipcBuilding ? 'Building IPC Test...' : 'Build IPC Test'}
+          </button>
+
+          <button
+            className="secondary-button"
+            onClick={() => setIpcApproval(true)}
+            disabled={!ipcBuildResult?.success || ipcRunning}
+          >
+            <Play size={16} />
+            Review IPC Execution
+          </button>
+
+          <button
+            className="secondary-button"
+            onClick={loadIpcHistory}
+            disabled={ipcHistoryLoading}
+          >
+            <RefreshCw size={16} />
+            Refresh History
+          </button>
+        </div>
+
+        {ipcApproval && (
+          <div className="approval-panel">
+            <p>Do you approve executing the compiled IPC test on your QNX device?</p>
+            <button
+              className="primary-button"
+              onClick={runIpcTest}
+              disabled={ipcRunning}
+            >
+              {ipcRunning ? 'Running...' : 'Approve and Run'}
+            </button>
+            <button
+              className="secondary-button"
+              onClick={() => setIpcApproval(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {ipcBuildResult && (
+          <div className="result-panel">
+            <h3>IPC Build Result</h3>
+            <p>
+              Status: {ipcBuildResult.success ? 'Successful' : 'Failed'}
+            </p>
+            <pre>{ipcBuildResult.output || ipcBuildResult.errors || 'No build output.'}</pre>
+          </div>
+        )}
+
+        {ipcRunResult && (
+          <div className="result-panel">
+            <h3>IPC Runtime Result</h3>
+            <p>
+              Status: {ipcRunResult.success ? 'Passed' : 'Failed'}
+            </p>
+            <pre>{ipcRunResult.output || 'No runtime output.'}</pre>
+          </div>
+        )}
+
+        <div className="history-section">
+          <h3>IPC Test History</h3>
+
+          {ipcHistoryLoading && <p>Loading test history...</p>}
+
+          {!ipcHistoryLoading && ipcHistory.length === 0 && (
+            <p>No IPC test records found.</p>
+          )}
+
+          {ipcHistory.map((item) => (
+            <div className="history-item" key={item.id}>
+              <div>
+                <strong>
+                  {item.type === 'ipc-build' ? 'IPC Build' : 'IPC Runtime Test'}
+                </strong>
+                <p>{new Date(item.timestamp).toLocaleString()}</p>
+              </div>
+              <StatusTag
+                status={item.success ? 'success' : 'error'}
+                label={item.success ? 'Passed' : 'Failed'}
+              />
+            </div>
+          ))}
+        </div>
+      </section>
       <section className="panel test-panel">
         <div className="panel-title">
           <div>
             <h3>Test results</h3>
-            <p>Compilation and target runtime verification.</p>
+            <p>Compilation and live QNX target runtime verification.</p>
           </div>
-          <StatusTag tone="warning">Runtime testing pending</StatusTag>
+          <StatusTag
+            tone={
+              runtimeResult?.success
+                ? 'success'
+                : runtimeResult || runtimeError
+                  ? 'danger'
+                  : result?.success
+                    ? 'warning'
+                    : 'warning'
+            }
+          >
+            {runtimeResult?.success
+              ? 'Execution successful'
+              : runtimeResult || runtimeError
+                ? 'Execution failed'
+                : result?.success
+                  ? 'Ready to execute'
+                  : 'Awaiting successful build'}
+          </StatusTag>
         </div>
 
-        <div className="test-empty">
-          <div className="empty-graphic">
-            <ListChecks size={22} />
+        {!result?.success && (
+          <div className="test-empty">
+            <div className="empty-graphic">
+              <ListChecks size={22} />
+            </div>
+            <div>
+              <b>Successful build required</b>
+              <p>
+                Compile your QNX application successfully before
+                running it on the connected QNX target.
+              </p>
+            </div>
           </div>
+        )}
+
+        {result?.success && (
           <div>
-            <b>Target execution not yet available</b>
-            <p>
-              ATORIAN can compile and link QNX applications. Running and
-              validating them requires a connected QNX target or supported runtime.
-            </p>
+            <div className="approval-box">
+              <ShieldCheck size={17} />
+              <div>
+                <b>QNX runtime execution available</b>
+                <p>
+                  Your compiled application is ready. Review and
+                  authorize execution on the connected QNX target.
+                </p>
+              </div>
+            </div>
+
+            <button
+              className="btn btn-primary full"
+              disabled={running || !result.artifactId}
+              onClick={() => setRuntimeApproval(true)}
+            >
+              <Play size={15} />
+              {running ? 'Executing on QNX...' : 'Review runtime execution'}
+            </button>
+
+            {runtimeApproval && (
+              <div className="approval-box" style={{ marginTop: 12 }}>
+                <ShieldCheck size={17} />
+                <div>
+                  <b>Confirm execution</b>
+                  <p>
+                    This will run the compiled application on your
+                    connected QNX target. Continue only if you trust
+                    the uploaded project.
+                  </p>
+
+                  <button
+                    className="btn btn-primary"
+                    style={{ marginTop: 10 }}
+                    disabled={running}
+                    onClick={() => {
+                      setRuntimeApproval(false)
+                      runOnQnx()
+                    }}
+                  >
+                    {running ? 'Running...' : 'Approve & Run on QNX'}
+                  </button>
+
+                  <button
+                    className="btn btn-secondary"
+                    style={{ marginTop: 8, marginLeft: 8 }}
+                    disabled={running}
+                    onClick={() => setRuntimeApproval(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {runtimeError && (
+              <div className="approval-box" style={{ marginTop: 12 }}>
+                <AlertTriangle size={17} />
+                <div>
+                  <b>Runtime request error</b>
+                  <p>{runtimeError}</p>
+                </div>
+              </div>
+            )}
+
+            {runtimeResult && (
+              <div className="command-preview" style={{ marginTop: 12 }}>
+                <span>QNX EXECUTION RESULT</span>
+                <p>
+                  <b>Status:</b>{' '}
+                  {runtimeResult.success ? 'Successful' : 'Failed'}
+                </p>
+                <p>
+                  <b>Exit code:</b> {runtimeResult.exitCode ?? 'Unavailable'}
+                </p>
+                <p>
+                  <b>Timed out:</b> {runtimeResult.timedOut ? 'Yes' : 'No'}
+                </p>
+                <span>PROGRAM OUTPUT</span>
+                <pre style={{
+                  whiteSpace: 'pre-wrap',
+                  overflowWrap: 'anywhere'
+                }}>
+                  {runtimeResult.output || 'No output returned.'}
+                </pre>
+              </div>
+            )}
           </div>
-        </div>
-      </section>
+        )}
+           </section>
     </div>
   )
 }
@@ -1440,7 +2130,7 @@ function Docs({ addToast }) {
 
       try {
         const response = await fetch(
-          `http://127.0.0.1:3001/api/docs/search?q=${encodeURIComponent(search)}`,
+          `${API_BASE_URL}/api/docs/search?q=${encodeURIComponent(search)}`,
           { signal: controller.signal }
         );
 
@@ -1628,10 +2318,10 @@ function SettingsPage({ addToast, qnxEnvironment }) {
   </b>
 </div>
 <div className="env-row">
-  <span>QNX Virtual Machine</span>
+  <span>QEMU Process</span>
   <b>
-    {qnxEnvironment?.qnxRuntime?.running
-      ? `Running · PID ${qnxEnvironment.qnxRuntime.pid}`
+    {qnxEnvironment?.qnxRuntime?.emulatorRunning
+      ? `Detected - PID ${qnxEnvironment.qnxRuntime.pid}`
       : 'Not running'}
   </b>
 </div>
@@ -1673,7 +2363,7 @@ useEffect(() => {
   const checkBackend = async () => {
     try {
       const response = await fetch(
-        'http://127.0.0.1:3001/api/health'
+        `${API_BASE_URL}/api/health`
       )
 
       const data = await response.json()
@@ -1685,7 +2375,7 @@ useEffect(() => {
       )
 
       const environmentResponse = await fetch(
-        'http://127.0.0.1:3001/api/environment'
+        `${API_BASE_URL}/api/environment`
       )
 
       const environmentData = await environmentResponse.json()

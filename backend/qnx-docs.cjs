@@ -177,6 +177,61 @@ function deduplicateDocuments(documents) {
   return [...uniqueDocuments.values()];
 }
 
+async function fetchPriorityDocuments() {
+  const urls = START_PAGES.map(
+    page => new URL(page, BASE_URL).href
+  );
+
+  const documents = [];
+  let nextIndex = 0;
+  const concurrency = 5;
+
+  async function worker() {
+    while (true) {
+      const index = nextIndex++;
+
+      if (index >= urls.length) return;
+
+      const url = urls[index];
+
+      try {
+        const html = await fetchQnxPage(url);
+        const article = extractArticle(html);
+
+        if (article?.content) {
+          documents.push({
+            title: article.title || 'QNX Documentation',
+            url,
+            content: article.content
+          });
+        }
+      } catch (error) {
+        console.warn(
+          'QNX priority documentation warning:',
+          url,
+          error.message
+        );
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from(
+      { length: Math.min(concurrency, urls.length) },
+      () => worker()
+    )
+  );
+
+  const uniqueDocuments = deduplicateDocuments(documents);
+
+  console.log('QNX priority documentation retrieval:', {
+    attempted: urls.length,
+    retrieved: uniqueDocuments.length
+  });
+
+  return uniqueDocuments;
+}
+
 async function crawlQnxDocumentation() {
   const queue = START_PAGES.map(
     page => new URL(page, BASE_URL).href
@@ -205,7 +260,6 @@ async function crawlQnxDocumentation() {
         });
       }
 
-      // Discover chapter navigation from the full HTML page.
       const links = extractCollectionLinks(html, url);
 
       for (const nextUrl of links) {
@@ -229,7 +283,7 @@ async function crawlQnxDocumentation() {
     remaining: queue.length
   });
 
-   const uniqueDocuments = deduplicateDocuments(documents);
+  const uniqueDocuments = deduplicateDocuments(documents);
 
   console.log('Documentation deduplication:', {
     before: documents.length,
@@ -239,30 +293,106 @@ async function crawlQnxDocumentation() {
 
   return uniqueDocuments;
 }
+
 let documentationCache = null;
 let documentationCacheTime = 0;
+let priorityFetchPromise = null;
+let backgroundCrawlPromise = null;
 
 const DOCUMENTATION_CACHE_TTL = 60 * 60 * 1000;
+function startBackgroundDocumentationCrawl() {
+  if (backgroundCrawlPromise) return backgroundCrawlPromise;
+
+  console.log('Starting background QNX documentation crawl.');
+
+  backgroundCrawlPromise = crawlQnxDocumentation()
+    .then(documents => {
+      documentationCache = deduplicateDocuments([
+        ...(documentationCache || []),
+        ...documents
+      ]);
+
+      documentationCacheTime = Date.now();
+
+      console.log('Background QNX documentation indexing completed:', {
+        cachedDocuments: documentationCache.length
+      });
+
+      return documentationCache;
+    })
+   .catch(error => {
+  console.warn(
+    'Background QNX documentation crawl failed:',
+    error.message
+  );
+
+  return documentationCache || [];
+})
+    .finally(() => {
+      backgroundCrawlPromise = null;
+    });
+
+  return backgroundCrawlPromise;
+}
 
 async function getQnxDocumentation() {
   const now = Date.now();
-
-  if (
-    documentationCache &&
-    now - documentationCacheTime < DOCUMENTATION_CACHE_TTL
-  ) {
-    console.log('Using cached QNX documentation.');
-    return documentationCache;
-  }
-
-  const documents = await crawlQnxDocumentation();
-
-  documentationCache = documents;
-  documentationCacheTime = Date.now();
-
-  return documents;
+if (
+  documentationCache !== null &&
+  documentationCache.length > 0 &&
+  now - documentationCacheTime < DOCUMENTATION_CACHE_TTL
+) {
+  console.log('Using cached QNX documentation.');
+  return documentationCache;
 }
 
+if (backgroundCrawlPromise) {
+  console.log('Waiting for background QNX documentation crawl.');
+  return backgroundCrawlPromise;
+}
+
+if (priorityFetchPromise) {
+  return priorityFetchPromise;
+}
+  priorityFetchPromise = (async () => {
+    console.log('Loading priority QNX documentation.');
+
+    try {
+      const documents = await fetchPriorityDocuments();
+
+      documentationCache = deduplicateDocuments([
+        ...(documentationCache || []),
+        ...documents
+      ]);
+
+      documentationCacheTime = Date.now();
+
+    const backgroundPromise = startBackgroundDocumentationCrawl();
+
+return documentationCache.length > 0
+  ? documentationCache
+  : backgroundPromise;
+    } catch (error) {
+      console.warn(
+        'Priority QNX documentation retrieval failed:',
+        error.message
+      );
+
+      documentationCache = documentationCache || [];
+      documentationCacheTime = Date.now();
+
+     const backgroundPromise = startBackgroundDocumentationCrawl();
+
+return documentationCache.length > 0
+  ? documentationCache
+  : backgroundPromise;
+    }
+  })().finally(() => {
+    priorityFetchPromise = null;
+  });
+
+  return priorityFetchPromise;
+}
 function searchQnxDocuments(query, limit = 5) {
   if (typeof query !== 'string' || !query.trim()) {
     throw new Error('A documentation search query is required.');
@@ -315,11 +445,6 @@ function searchQnxDocuments(query, limit = 5) {
 );
 
       // Detect an exact technical API name, such as ConnectAttach.
-      const apiTerms = searchTerms.filter(term =>
-        /^[a-z_][a-z0-9_]*$/.test(term) &&
-        /[a-z]/.test(term) &&
-        /[A-Z]/.test(query) === false
-      );
 
       for (const term of searchTerms) {
         const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -345,7 +470,13 @@ const titleMatches = titleVariants.filter(variant =>
         // Prevent repeated mentions from dominating relevance.
         score += Math.min(contentMatches, 3);
       }
+// Strongly prioritize documents that explicitly reference the requested QNX header.
+const headerRequested = /(?:<\s*)?sys\/neutrino\.h(?:\s*>)?/i.test(query);
+const exactHeaderMatch = headerRequested && /\bsys\/neutrino\.h\b/i.test(content);
 
+if (exactHeaderMatch) {
+  score += 100;
+}
       // Exact title match gets a substantial priority boost.
       const normalizedTitle = title
         .replace(/[^a-z0-9_]+/g, ' ')

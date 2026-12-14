@@ -270,9 +270,114 @@ async function buildProject(files, target = 'gcc_ntox86_64') {
     // can be inspected and retrieved by the backend.
   }
 }
+
+async function buildIpcTestRunner(target = 'gcc_ntox86_64') {
+  const allowedTargets = new Set(['gcc_ntox86_64']);
+
+  if (!allowedTargets.has(target)) {
+    throw new Error('IPC test runner currently supports gcc_ntox86_64 only.');
+  }
+
+  const sourcePath = path.join(
+    process.cwd(),
+    'qnx-ipc',
+    'ipc_test_runner.c'
+  );
+
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error('IPC test runner source file was not found.');
+  }
+
+  fs.mkdirSync(QNX_CONFIG.buildRoot, { recursive: true });
+
+  const buildDirectory = fs.mkdtempSync(
+    path.join(QNX_CONFIG.buildRoot, 'ipc-test-')
+  );
+
+  const sourceName = 'ipc_test_runner.c';
+  const headerPath = path.join(path.dirname(sourcePath), 'msg_defs.h');
+  const outputName = 'atorian-ipc-test-runner';
+
+  if (!fs.existsSync(headerPath)) {
+    throw new Error('IPC message definitions header was not found.');
+  }
+
+  try {
+    fs.copyFileSync(
+      sourcePath,
+      path.join(buildDirectory, sourceName)
+    );
+
+    fs.copyFileSync(
+      headerPath,
+      path.join(buildDirectory, 'msg_defs.h')
+    );
+
+    const conversion = await runProcess(
+      'wsl.exe',
+      [
+        '-d',
+        QNX_CONFIG.distribution,
+        '--',
+        'wslpath',
+        '-a',
+        buildDirectory.replace(/\\/g, '/')
+      ],
+      { timeout: 10000 }
+    );
+
+    if (!conversion.success) {
+      throw new Error(
+        conversion.stderr || 'Could not prepare the IPC build directory.'
+      );
+    }
+
+    const wslDirectory = conversion.stdout.trim();
+
+    if (!wslDirectory.startsWith('/')) {
+      throw new Error('WSL returned an invalid IPC build directory.');
+    }
+
+    const script = [
+      `cd ${shellQuote(wslDirectory)}`,
+      `source ${shellQuote(QNX_CONFIG.environmentScript)}`,
+      `qcc -V${target} -Wall -Wextra -Werror -O2 -static ${shellQuote(sourceName)} -o ${shellQuote(outputName)}`
+    ].join(' && ');
+
+    const result = await runProcess(
+      'wsl.exe',
+      [
+        '-d',
+        QNX_CONFIG.distribution,
+        '--',
+        'bash',
+        '-lc',
+        script
+      ],
+      { timeout: QNX_CONFIG.timeoutMs }
+    );
+
+    return {
+      success: result.success,
+      exitCode: result.exitCode,
+      target,
+      compiler: 'QNX SDP 8.0 qcc',
+      output: result.stdout,
+      errors: result.stderr,
+      artifact: result.success
+        ? path.join(buildDirectory, outputName)
+        : null,
+      note: 'Statically linked QNX IPC test runner. Runtime execution requires explicit approval.'
+    };
+  } finally {
+    // Preserve the artifact for the existing artifact registry.
+  }
+}
+
 module.exports = {
   QNX_CONFIG,
   validateProjectFiles,
   classifySourceFiles,
-  buildProject
+  buildProject,
+  buildIpcTestRunner
 };
