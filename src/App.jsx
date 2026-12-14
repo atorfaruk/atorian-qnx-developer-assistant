@@ -50,7 +50,19 @@ function Logo() {
   </div>
 }
 
-function Sidebar({ page, setPage, collapsed, setCollapsed, mobileOpen, setMobileOpen, backendStatus }) {
+function Sidebar({
+  page,
+  setPage,
+  collapsed,
+  setCollapsed,
+  mobileOpen,
+  setMobileOpen,
+  backendStatus,
+  qnxEnvironment
+}) {
+    const backendOnline = backendStatus === 'online';
+  const compilerReady = Boolean(qnxEnvironment?.compiler?.detected);
+  const runtimeDetected = Boolean(qnxEnvironment?.qnxRuntime?.emulatorRunning);
   return <>
     {mobileOpen && <div className="mobile-scrim" onClick={() => setMobileOpen(false)} />}
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
@@ -82,29 +94,40 @@ function Sidebar({ page, setPage, collapsed, setCollapsed, mobileOpen, setMobile
         </div>)}
       </nav>
       <div className="sidebar-bottom">
-        <div className="qnx-status">
-  <div className="status-head">
-    <span className={`status-dot ${backendStatus === 'online' ? 'green' : 'amber'}`}></span>
-    <strong>Local backend</strong>
+       <div className="qnx-status developer-center">
+  <div className="developer-center-heading">
+    <Code2 size={15} />
+    <strong>Developer Center</strong>
   </div>
-  <div className="status-copy">
-    {backendStatus === 'checking'
-      ? 'Checking connection...'
-      : backendStatus === 'online'
-        ? 'Backend connected'
-        : 'Backend offline'}
-  </div>
-  <div className="status-foot">
-    <span>API · Port 3001</span>
-    <span className="pill pending">
-      {backendStatus === 'online' ? 'Online' : backendStatus === 'checking' ? 'Checking' : 'Offline'}
+
+  <div className="developer-status-row">
+    <span>Backend API</span>
+    <span className={`pill ${backendOnline ? 'online' : 'pending'}`}>
+      {backendOnline ? 'Online' : 'Offline'}
     </span>
+  </div>
+
+  <div className="developer-status-row">
+    <span>QNX Compiler</span>
+    <span className={`pill ${compilerReady ? 'online' : 'pending'}`}>
+      {compilerReady ? 'Ready' : 'Unavailable'}
+    </span>
+  </div>
+
+  <div className="developer-status-row">
+    <span>QEMU Process</span>
+    <span className={`pill ${runtimeDetected ? 'online' : 'pending'}`}>
+      {runtimeDetected ? 'Detected' : 'Not detected'}
+    </span>
+  </div>
+
+  <div className="developer-center-footer">
+    <span>API · Port 3001</span>
+    <span>ATORIAN v1.0</span>
   </div>
 </div>
         <button className="help-link" onClick={() => setPage('docs')}><LifeBuoy size={16}/> Help & resources</button>
-        <div className="user-card">
-          <div className="avatar">U</div><div className="user-meta"><strong>Developer</strong><span>Local prototype</span></div><MoreHorizontal size={17} className="muted"/>
-        </div>
+       
       </div>
     </aside>
   </>
@@ -124,7 +147,7 @@ function Topbar({ title, subtitle, setMobileOpen, page, qnxEnvironment }) {
     : 'QNX compiler unavailable'}
 </div>
       <button className="icon-btn" title="Search" onClick={() => window.dispatchEvent(new Event('atorian-search'))}><Search size={18}/></button>
-      <div className="top-avatar">U</div>
+
     </div>
   </header>
 }
@@ -754,6 +777,23 @@ const [projectFiles, setProjectFiles] = useState([])
 const [projectResult, setProjectResult] = useState(null)
 const [projectError, setProjectError] = useState('')
 const [projectScanning, setProjectScanning] = useState(false)
+const refreshProjectFiles = () => {
+  if (!projectFiles.length) {
+    addToast('Select a project folder first.');
+    return;
+  }
+
+  const input = projectUploadRef.current;
+
+  if (!input) {
+    addToast('Project folder picker is unavailable.');
+    return;
+  }
+
+  input.value = '';
+  input.click();
+};
+
 const scanEnvironment = async () => {
   setScanning(true)
   setScanError('')
@@ -1158,7 +1198,7 @@ const supportedFiles = selectedFiles.filter(file => {
       </div>
       <div className="toolbar-right">
         <StatusTag tone="warning">Local file listing</StatusTag>
-        <button className="icon-btn" onClick={() => addToast('Project refresh is not implemented yet.')}>
+        <button className="icon-btn">
           <RefreshCw size={16}/>
         </button>
       </div>
@@ -1295,7 +1335,7 @@ function Build({ addToast }) {
   const [ipcError, setIpcError] = useState('')
   const [ipcHistory, setIpcHistory] = useState([])
   const [ipcHistoryLoading, setIpcHistoryLoading] = useState(false)
-
+const [showIpcHistory, setShowIpcHistory] = useState(false)
     const checkRuntimeAgentStatus = async () => {
     setRuntimeStatusLoading(true)
 
@@ -1848,15 +1888,6 @@ function Build({ addToast }) {
               : 'Not checked yet'}
           </p>
         </div>
-
-        <button
-          className="secondary-button"
-          onClick={checkRuntimeAgentStatus}
-          disabled={runtimeStatusLoading}
-        >
-          <RefreshCw size={16} />
-          {runtimeStatusLoading ? 'Checking...' : 'Refresh Connection'}
-        </button>
       </section>
 
             <section className="panel">
@@ -1893,15 +1924,6 @@ function Build({ addToast }) {
             <Play size={16} />
             Review IPC Execution
           </button>
-
-          <button
-            className="secondary-button"
-            onClick={loadIpcHistory}
-            disabled={ipcHistoryLoading}
-          >
-            <RefreshCw size={16} />
-            Refresh History
-          </button>
         </div>
 
         {ipcApproval && (
@@ -1923,50 +1945,28 @@ function Build({ addToast }) {
           </div>
         )}
 
-        {ipcBuildResult && (
-          <div className="result-panel">
-            <h3>IPC Build Result</h3>
-            <p>
-              Status: {ipcBuildResult.success ? 'Successful' : 'Failed'}
-            </p>
-            <pre>{ipcBuildResult.output || ipcBuildResult.errors || 'No build output.'}</pre>
-          </div>
-        )}
+        <div className="ipc-results-grid">
+  {ipcBuildResult && (
+    <div className="result-panel">
+      <h3>IPC Build Result</h3>
+      <p>
+        Status: {ipcBuildResult.success ? 'Successful' : 'Failed'}
+      </p>
+      <pre>{ipcBuildResult.output || ipcBuildResult.errors || 'No build output.'}</pre>
+    </div>
+  )}
 
-        {ipcRunResult && (
-          <div className="result-panel">
-            <h3>IPC Runtime Result</h3>
-            <p>
-              Status: {ipcRunResult.success ? 'Passed' : 'Failed'}
-            </p>
-            <pre>{ipcRunResult.output || 'No runtime output.'}</pre>
-          </div>
-        )}
-
-        <div className="history-section">
-          <h3>IPC Test History</h3>
-
-          {ipcHistoryLoading && <p>Loading test history...</p>}
-
-          {!ipcHistoryLoading && ipcHistory.length === 0 && (
-            <p>No IPC test records found.</p>
-          )}
-
-          {ipcHistory.map((item) => (
-            <div className="history-item" key={item.id}>
-              <div>
-                <strong>
-                  {item.type === 'ipc-build' ? 'IPC Build' : 'IPC Runtime Test'}
-                </strong>
-                <p>{new Date(item.timestamp).toLocaleString()}</p>
-              </div>
-              <StatusTag
-                status={item.success ? 'success' : 'error'}
-                label={item.success ? 'Passed' : 'Failed'}
-              />
-            </div>
-          ))}
-        </div>
+  {ipcRunResult && (
+    <div className="result-panel">
+      <h3>IPC Runtime Result</h3>
+      <p>
+        Status: {ipcRunResult.success ? 'Passed' : 'Failed'}
+      </p>
+      <pre>{ipcRunResult.output || 'No runtime output.'}</pre>
+    </div>
+  )}
+</div>
+         
       </section>
       <section className="panel test-panel">
         <div className="panel-title">
@@ -2290,16 +2290,25 @@ function Docs({ addToast }) {
   );
 }
 
-function SettingsPage({ addToast, qnxEnvironment }) {
+function SettingsPage({ addToast, qnxEnvironment, theme, setTheme }) {
   const [model, setModel] = useState('Gemini (planned)')
-  const [theme, setTheme] = useState('Dark')
   const [safe, setSafe] = useState(true)
   return <div className="page-content">
     <PageHeading eyebrow="PREFERENCES" title="Settings" desc="Configure your ATORIAN workspace and development preferences."/>
     <div className="settings-layout">
       <section className="panel settings-panel"><div className="panel-title"><div><h3>AI configuration</h3><p>Choose the planned AI provider for future backend integration.</p></div><Bot size={18} className="muted"/></div><label className="field-label">AI PROVIDER</label><select className="field-select" value={model} onChange={e=>setModel(e.target.value)}><option>Gemini (planned)</option><option>Other provider (future)</option></select><div className="settings-note"><Info size={15}/> No API key is stored or used in this frontend prototype.</div><button className="btn btn-secondary" onClick={()=>addToast('Provider preference is a prototype-only setting.')}>Save preference</button></section>
       <section className="panel settings-panel"><div className="panel-title"><div><h3>Developer safety</h3><p>Control how the assistant handles suggested actions.</p></div><ShieldCheck size={18} className="muted"/></div><div className="setting-row"><div><b>Require human approval</b><p>Review commands before execution.</p></div><button className={`toggle ${safe?'on':''}`} onClick={()=>setSafe(!safe)}><i/></button></div><div className="settings-note"><ShieldCheck size={15}/> Recommended for development involving embedded and real-time systems.</div></section>
-      <section className="panel settings-panel"><div className="panel-title"><div><h3>Appearance</h3><p>Customize your workspace display.</p></div><SlidersHorizontal size={18} className="muted"/></div><label className="field-label">THEME</label><select className="field-select" value={theme} onChange={e=>setTheme(e.target.value)}><option>Dark</option><option>System (planned)</option><option>Light (planned)</option></select><div className="settings-note"><Info size={15}/> Dark theme is the active prototype design.</div></section>
+      <section className="panel settings-panel"><div className="panel-title"><div><h3>Appearance</h3><p>Customize your workspace display.</p></div><SlidersHorizontal size={18} className="muted"/></div><label className="field-label">THEME</label>
+      <select
+  className="field-select"
+  value={theme}
+  onChange={e => setTheme(e.target.value)}
+>
+  <option value="Dark">Dark</option>
+  <option value="Light">Light</option>
+  <option value="System">System</option>
+</select>
+      <div className="settings-note"><Info size={15}/> Dark theme is the active prototype design.</div></section>
     <section className="panel settings-panel">
   <div className="panel-title">
     <div>
@@ -2359,6 +2368,37 @@ export default function App() {
   const [page, setPage] = useState('overview')
   const [backendStatus, setBackendStatus] = useState('checking')
 const [qnxEnvironment, setQnxEnvironment] = useState(null)
+const [theme, setTheme] = useState('Dark')
+useEffect(() => {
+  const root = document.documentElement
+
+  const applyTheme = () => {
+    const systemPrefersLight = window.matchMedia(
+      '(prefers-color-scheme: light)'
+    ).matches
+
+    const activeTheme =
+      theme === 'System'
+        ? (systemPrefersLight ? 'light' : 'dark')
+        : theme.toLowerCase()
+
+    root.setAttribute('data-theme', activeTheme)
+  }
+
+  applyTheme()
+
+  const mediaQuery = window.matchMedia(
+    '(prefers-color-scheme: light)'
+  )
+
+  if (theme === 'System') {
+    mediaQuery.addEventListener('change', applyTheme)
+  }
+
+  return () => {
+    mediaQuery.removeEventListener('change', applyTheme)
+  }
+}, [theme])
 useEffect(() => {
   const checkBackend = async () => {
     try {
@@ -2422,14 +2462,25 @@ useEffect(() => {
     build: <Build addToast={addToast}/>,
     docs: <Docs addToast={addToast}/>,
     settings: (
-  <SettingsPage
-    addToast={addToast}
-    qnxEnvironment={qnxEnvironment}
-  />
+ <SettingsPage
+  addToast={addToast}
+  qnxEnvironment={qnxEnvironment}
+  theme={theme}
+  setTheme={setTheme}
+/>
 )
   }[page]
   return <div className="app-shell">
-   <Sidebar page={page} setPage={setPage} collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} backendStatus={backendStatus}/>
+   <Sidebar
+  page={page}
+  setPage={setPage}
+  collapsed={collapsed}
+  setCollapsed={setCollapsed}
+  mobileOpen={mobileOpen}
+  setMobileOpen={setMobileOpen}
+  backendStatus={backendStatus}
+  qnxEnvironment={qnxEnvironment}
+/>
     <main className={`main-area ${collapsed?'sidebar-collapsed':''}`}>
    <Topbar
   title={pageInfo[0]}

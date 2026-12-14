@@ -1,4 +1,4 @@
-node_modules/
+﻿node_modules/
 dist/
 .env
 .env.*
@@ -28,3 +28,16 @@ backend/data/
 qnx-runtime-secret.tmp
 *.bak
 *.before-*.bak
+# ATORIAN QNX compiled executables
+/atorian-qnx-debug
+/atorian-qnx-runtime-agent
+/backend/atorian-qnx-runtime-agent
+/qnx-ipc/client
+/qnx-ipc/client-static
+/qnx-ipc/ipc-test-runner
+/qnx-ipc/server
+/qnx-ipc/server-static
+
+# Temporary local test files
+/qnx-doc-test.mjs
+/src/main.c
