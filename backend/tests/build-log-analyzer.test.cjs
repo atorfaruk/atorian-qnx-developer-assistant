@@ -1,12 +1,13 @@
-﻿const test = require('node:test');
+const test = require('node:test');
 const assert = require('node:assert/strict');
+require('dotenv').config({ path: require('node:path').resolve(__dirname, '..', '.env') });
 
 const API = 'http://127.0.0.1:3001/api/analyze-log';
 
 async function analyze(log) {
   const response = await fetch(API, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-atorian-secret': process.env.ATORIAN_BACKEND_SECRET },
     body: JSON.stringify({ log })
   });
 

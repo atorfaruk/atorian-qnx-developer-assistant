@@ -1,4 +1,4 @@
-
+﻿
 const http = require('http');
 const net = require('net');
 const { spawn, execFile } = require('child_process');
@@ -204,7 +204,7 @@ function getQnxEnvironment() {
 const server = http.createServer((req, res) => {
 res.setHeader('Access-Control-Allow-Origin', FRONTEND_ORIGIN);
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-atorian-secret');
   res.setHeader('Content-Type', 'application/json');
 
   if (req.method === 'OPTIONS') {
@@ -212,7 +212,18 @@ res.setHeader('Access-Control-Allow-Origin', FRONTEND_ORIGIN);
     res.end();
     return;
   }
+  const expectedSecret = process.env.ATORIAN_BACKEND_SECRET;
 
+  if (!expectedSecret || req.headers['x-atorian-secret'] !== expectedSecret) {
+    res.writeHead(401, {
+      'Content-Type': 'application/json'
+    });
+    res.end(JSON.stringify({
+      success: false,
+      error: 'Unauthorized'
+    }));
+    return;
+  }
   const url = new URL(req.url, 'http://127.0.0.1:3001');
 
 

@@ -41,3 +41,5 @@ qnx-runtime-secret.tmp
 # Temporary local test files
 /qnx-doc-test.mjs
 /src/main.c
+.vercel
+.env*

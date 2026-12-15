@@ -10,8 +10,7 @@ LifeBuoy, ListChecks, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, Panel
   Play, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Terminal,
   Upload, X, Zap, SlidersHorizontal, ExternalLink, Copy, RefreshCw, Wrench
 } from 'lucide-react'
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:3001'
+const API_BASE_URL = ''
 const navGroups = [
   { label: 'WORKSPACE', items: [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -127,7 +126,7 @@ function Sidebar({
   </div>
 </div>
         <button className="help-link" onClick={() => setPage('docs')}><LifeBuoy size={16}/> Help & resources</button>
-       
+
       </div>
     </aside>
   </>
@@ -1196,12 +1195,9 @@ const supportedFiles = selectedFiles.filter(file => {
         <ChevronRight size={14}/>
         <span>Project root</span>
       </div>
-      <div className="toolbar-right">
-        <StatusTag tone="warning">Local file listing</StatusTag>
-        <button className="icon-btn">
-          <RefreshCw size={16}/>
-        </button>
-      </div>
+     <div className="toolbar-right">
+  <StatusTag tone="warning">Local file listing</StatusTag>
+</div>
     </div>
 
     <div className="inspector-grid">
@@ -1242,12 +1238,7 @@ const supportedFiles = selectedFiles.filter(file => {
             <b>{selected}</b>
             <span className="preview-language">C / project file</span>
           </div>
-          <button
-            className="text-btn"
-            onClick={() => addToast('Source code analysis is not implemented yet.')}
-          >
-            Analyze file <ArrowUpRight size={14}/>
-          </button>
+
         </div>
 
 <div className="preview-placeholder">
@@ -1966,7 +1957,7 @@ const [showIpcHistory, setShowIpcHistory] = useState(false)
     </div>
   )}
 </div>
-         
+
       </section>
       <section className="panel test-panel">
         <div className="panel-title">
